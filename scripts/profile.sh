@@ -197,6 +197,8 @@ cmd_regen() {
 
 register_dirs() {
   local reg="${TOOLS_DIR}/scripts/register.py"
+  # 没装状态栏（install.sh --profiles-only）就没什么可注册的，入口照样能用
+  [ -x "${HOME}/.config/claude-statusline/claude-statusline" ] || return 0
   [ -f "$reg" ] || { echo "   ⚠️  没找到 register.py，新目录里没有状态栏 —— 重跑 install.sh"; return; }
   python3 "$reg" \
     --binary "${HOME}/.config/claude-statusline/claude-statusline" \

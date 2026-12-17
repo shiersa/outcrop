@@ -193,6 +193,7 @@ pane 宽度可以手动拖，**tmux 没有下限，能拖到 1 列**。所以最
     ./install.sh --no-title     pane 边框仍显示进程名，不显示你输入的内容
     ./install.sh --title-max 24 标题最多占几列（默认 40）
     ./install.sh --pricing-sync 装个 LaunchAgent，每周从 LiteLLM 同步第三方单价
+    ./install.sh --profiles-only 只装启动入口（cc-xxx），状态栏 / hook / tmux 都不装
 
 `--dir-max` 截断**保末尾不保开头**（`…roject-name-that-exceeds-cap`）——
 这套缩写的前提就是「末级留全名，那才是你要认的名字」，从右边砍掉的恰恰是它。
@@ -260,6 +261,11 @@ com.apple.quarantine` 去掉隔离属性 —— 二进制没有代码签名，�
 同一台机器上并排开几种 Claude Code：官方账号、ChatGPT 订阅、opencode Go、
 本地模型……每个入口是一条 shell 命令，带自己的配置目录（会话、登录态互不干扰）
 和模型来源。
+
+只想要入口、不要状态栏和 tmux 的机器，用 `./install.sh --profiles-only`
+（自解压包同样：`bash outcrop-<版本>.sh --profiles-only`）：只装入口脚本和
+claude-bridge，不碰 settings.json 和 .tmux.conf，装完直接进向导。以后想加
+状态栏，不带这个开关再装一次，已建的入口会自动接上。
 
 `install.sh` 在终端里跑完会问一句要不要建入口，答 y 就一问一答地建：选类型、
 起名、填模型，ChatGPT 当场登录，要密钥的当场填。以后再建跑 `outcrop-profile wizard`。

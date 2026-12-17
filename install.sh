@@ -22,6 +22,7 @@
 #   ./install.sh --title-max 24     标题最多占几列（默认 40）
 #   ./install.sh --yes              跳过交互菜单，直接按默认装
 #   ./install.sh --pricing-sync     装一个每周同步单价的 LaunchAgent
+#   ./install.sh --profiles-only    只装启动入口（cc-xxx）和 claude-bridge，状态栏 / hook / tmux 都不装
 #
 # 不带任何配置开关、且在终端里运行时，会先弹一个勾选菜单。
 #
@@ -33,7 +34,7 @@ echo
 DRY_RUN=0; ASCII=0; SUBSHELL=0; NO_TMUX=0; NOTIFY=1; DONE_TTL=900
 NO_DIR=0; TAB_DIR=0; NO_PANE_CNT=0; DIR_MAX=28; DIR_FULL=0; NO_TITLE=0; TITLE_MAX=40
 NO_SESS=0; SESS_MAX=16
-NO_MENU=0; PRICING_SYNC=0
+NO_MENU=0; PRICING_SYNC=0; PROFILES_ONLY=0
 
 # 记下哪些是用户显式写的 —— 写了开关就说明他知道自己要什么，别再弹菜单打断
 CONFIG_ARGS=0
@@ -63,6 +64,7 @@ while [ $# -gt 0 ]; do
         --title-max) shift; TITLE_MAX="${1:-40}" ;;
         --no-menu|--yes|-y) NO_MENU=1 ;;
         --pricing-sync)     PRICING_SYNC=1 ;;
+        --profiles-only)    PROFILES_ONLY=1 ;;
         -h|--help)   sed -n '2,26p' "$0"; echo "===== SCRIPT END ====="; exit 0 ;;
         *)           echo "⚠️  未知参数: $1 （已忽略）" ;;
     esac
@@ -72,7 +74,7 @@ done
 # 交互菜单。只在终端里、且没写任何配置开关时弹 —— 管道里、CI 里、
 # 已经写明开关的场合都必须安静走默认值，否则脚本化安装会卡死在没人按的菜单前。
 MENU_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/menu.sh"
-if [ "${NO_MENU}" -eq 0 ] && [ "${CONFIG_ARGS}" -eq 0 ] && [ -f "${MENU_SH}" ]; then
+if [ "${NO_MENU}" -eq 0 ] && [ "${CONFIG_ARGS}" -eq 0 ] && [ "${PROFILES_ONLY}" -eq 0 ] && [ -f "${MENU_SH}" ]; then
     # shellcheck source=scripts/menu.sh
     . "${MENU_SH}"
     if menu_supported; then
@@ -125,6 +127,69 @@ if [ "${PREBUILT}" -eq 1 ] && ! "${ROOT}/claude-statusline" --version >/dev/null
 fi
 
 run() { if [ "${DRY_RUN}" -eq 1 ]; then echo "   [dry-run] $*"; else eval "$@"; fi; }
+
+# ---------------------------------------------------------------------------
+# --profiles-only：只要 cc-xxx 入口的机器（不用 tmux、不要状态栏）。
+# 装两样东西就够：入口管理脚本，和 chatgpt / opencode-go-openai 类入口要的 claude-bridge。
+# 不碰 settings.json、.tmux.conf，也不跑核查 —— 那些都是状态栏那条线的。
+# ---------------------------------------------------------------------------
+if [ "${PROFILES_ONLY}" -eq 1 ]; then
+    echo "===== 只装启动入口（--profiles-only）====="
+    echo
+    BRIDGE="${SL_DIR}/claude-bridge"
+    if [ "${DRY_RUN}" -eq 1 ]; then
+        echo "   [dry-run] 部署 claude-bridge -> ${BRIDGE}"
+        echo "   [dry-run] 部署 profile.sh / profile-lib.sh -> ${TOOLS_DIR}/scripts/"
+        echo; echo "===== SCRIPT END ====="; exit 0
+    fi
+    mkdir -p "${SL_DIR}/cache" "${TOOLS_DIR}/scripts"
+
+    # bridge：只有 chatgpt / opencode-go-openai / openai 类入口用得到，装不上不拦
+    NEWB="${BRIDGE}.new-${TS}"
+    if [ "${PREBUILT}" -eq 1 ] && [ -f "${ROOT}/claude-bridge" ]; then
+        cp "${ROOT}/claude-bridge" "${NEWB}"
+    elif [ "${PREBUILT}" -eq 0 ] && command -v go >/dev/null 2>&1; then
+        ( cd "${ROOT}" && GOFLAGS=-mod=mod go build -ldflags="-s -w" -o "${NEWB}" ./cmd/bridge ) || rm -f "${NEWB}"
+    fi
+    if [ ! -f "${NEWB}" ]; then
+        echo "⚠️  claude-bridge 没装上（$([ "${PREBUILT}" -eq 1 ] && echo "包里没有" || echo "没有 Go 或编译失败")）"
+        echo "   chatgpt / opencode-go-openai 类入口用不了，其他类型不受影响"
+    elif [ -f "${BRIDGE}" ] && cmp -s "${NEWB}" "${BRIDGE}"; then
+        rm -f "${NEWB}"
+        echo "-  ${BRIDGE} 已是最新"
+    else
+        [ -f "${BRIDGE}" ] && cp "${BRIDGE}" "${BRIDGE}.bak-${TS}"
+        mv "${NEWB}" "${BRIDGE}"
+        chmod 0755 "${BRIDGE}"
+        xattr -dr com.apple.quarantine "${BRIDGE}" 2>/dev/null || true
+        echo "✓ ${BRIDGE}"
+    fi
+
+    for rel in scripts/profile.sh scripts/profile-lib.sh; do
+        cmp -s "${ROOT}/${rel}" "${TOOLS_DIR}/${rel}" 2>/dev/null || cp "${ROOT}/${rel}" "${TOOLS_DIR}/${rel}"
+        chmod 0755 "${TOOLS_DIR}/${rel}"
+    done
+    echo "✓ ${TOOLS_DIR}/scripts/profile.sh"
+    if ls "${HOME}/.config/outcrop/profiles.d/"*.conf >/dev/null 2>&1; then
+        bash "${TOOLS_DIR}/scripts/profile.sh" regen >/dev/null && echo "   已有入口已按新版重新生成"
+    fi
+    echo
+
+    if [ "${NO_MENU}" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+        bash "${TOOLS_DIR}/scripts/profile.sh" wizard || true
+    else
+        echo "建入口：bash ${TOOLS_DIR}/scripts/profile.sh wizard（一问一答）"
+        echo "    或：bash ${TOOLS_DIR}/scripts/profile.sh add <名字> --type <类型> ...（help 看全部选项）"
+    fi
+    echo
+    echo "以后不要了：bash ${TOOLS_DIR}/scripts/profile.sh unhook，再删 ~/.config/outcrop 和 ${TOOLS_DIR}"
+    echo "以后想加状态栏：不带 --profiles-only 再跑一次 install.sh，已建的入口会自动接上"
+    echo
+    echo "✓ 完成"
+    echo
+    echo "===== SCRIPT END ====="
+    exit 0
+fi
 
 echo "===== 1. 前置检查 ====="
 echo
