@@ -20,7 +20,7 @@
 #   opencode-go         opencode Go 里 Anthropic 兼容的模型（minimax、kimi-k3、qwen…）
 #   opencode-go-openai  opencode Go 里只有 OpenAI 端点的模型（glm、gpt…），经本地 claude-bridge
 #   glm                 智谱 GLM（open.bigmodel.cn）
-#   local               本机 / 局域网的 Anthropic 兼容服务（mlx、llama.cpp、bustlepipe…）
+#   local               本机 / 局域网的 Anthropic 兼容服务（mlx、llama.cpp、ollama…）
 #   anthropic           任意 Anthropic 兼容端点（要给 --base-url 和 --key-env）
 #   openai              任意 OpenAI 兼容端点，经本地 claude-bridge（要给 --upstream 和 --key-env）
 #
@@ -49,7 +49,7 @@
 #       --auth-file ~/.config/claude-statusline/chatgpt-auth-biz.json
 #   outcrop-profile add cc-go --type opencode-go --model minimax-m3
 #   outcrop-profile add cc-goo --type opencode-go-openai --model glm-5.3
-#   outcrop-profile add cc-local --type local --base-url http://127.0.0.1:4517 --model local-main
+#   outcrop-profile add cc-local --type local --base-url http://127.0.0.1:8080 --model qwen3
 #
 set -euo pipefail
 

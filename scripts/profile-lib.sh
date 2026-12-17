@@ -12,7 +12,7 @@ _outcrop_banner() {
   printf '\033[1;36m▶ Claude Code 窗口入口: \033[1;33m%s\033[0m\n' "$1"
 }
 
-# 从 /v1/models 的 JSON 里取某个模型的 context_length（bridge 和 bustlepipe 都给这个字段）
+# 从 /v1/models 的 JSON 里取某个模型的 context_length（bridge 和不少本地推理服务都给这个字段）
 _outcrop_ctx_of() {
   tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | grep -o '"context_length":[0-9]*' | head -1 | cut -d: -f2
 }
