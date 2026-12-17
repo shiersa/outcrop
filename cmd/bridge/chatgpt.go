@@ -760,7 +760,7 @@ func handleChatGPTMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleChatGPTModels：账号可用模型，转成 Anthropic /v1/models 的形状。
-// 多给一个 context_length，cc-gpt 入口据此设上下文窗口（和 bustlepipe 同名字段）。
+// 多给一个 context_length，cc-gpt 入口据此设上下文窗口（不少本地推理服务也给这个字段）。
 func handleChatGPTModels(w http.ResponseWriter, r *http.Request) {
 	tok, err := chatgptTokens.token(false)
 	if err != nil {
