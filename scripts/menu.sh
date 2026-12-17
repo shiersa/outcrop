@@ -18,8 +18,19 @@ set -uo pipefail
 
 # ── 选项表 ────────────────────────────────────────────────────────────────
 # 每项: 区段|类型|键名|标签|说明|最小|最大|步长
+#
+# 最上面两项是「装什么」：状态栏和启动入口互相独立，可以只装一样，以后重跑
+# install.sh 再补另一样。说明里带上本机现状，重跑时一眼看出哪样已经装过。
+_MENU_ST_DESC="Claude Code 底部的用量 / 上下文 / 额度，tmux 里的忙闲图标"
+[ -x "${HOME}/.config/claude-statusline/claude-statusline" ] && _MENU_ST_DESC="${_MENU_ST_DESC}（已装，勾上=更新）"
+_MENU_PF_DESC="cc-xxx 命令，一条命令开一种模型（官方 / ChatGPT / opencode Go / 本地）"
+_MENU_PF_N="$(ls "${HOME}/.config/outcrop/profiles.d/"*.conf 2>/dev/null | wc -l | tr -d ' ')"
+[ "${_MENU_PF_N}" -gt 0 ] && _MENU_PF_DESC="${_MENU_PF_DESC}（已有 ${_MENU_PF_N} 个，勾上=装完再建）"
 MENU_ITEMS=(
-    "组件|head|||装哪几层|||"
+    "装什么|head|||装哪些部分（只装一样也行，以后重跑 install.sh 补另一样）|||"
+    "装什么|bool|STATUS_ON|状态栏|${_MENU_ST_DESC}|||"
+    "装什么|bool|PROFILES_ON|启动入口|${_MENU_PF_DESC}|||"
+    "组件|head|||状态栏装哪几层|||"
     "组件|bool|TMUX_ON|tmux 状态图标|pane 边框和标签栏显示 Claude 在忙 / 等你介入|||"
     "组件|bool|DIR_ON|pane 边框显示目录|~/P/outcrop，分屏后每块各显各的|||"
     "组件|bool|TAB_DIR|标签栏也显示目录|多 pane 时只代表当前那块，容易误导，默认关|||"
@@ -34,6 +45,7 @@ MENU_ITEMS=(
     "行为|bool|SYNC_PRICING|每周同步第三方单价|DeepSeek 这类调价频繁，从 LiteLLM 拉，装个 LaunchAgent|||"
 )
 
+STATUS_ON=1; PROFILES_ON=1
 TMUX_ON=1; DIR_ON=1; TAB_DIR=0; TITLE_ON=1; ASCII=0
 DIR_MAX=28; TITLE_MAX=40; NOTIFY=1; DONE_TTL=900; SYNC_PRICING=0
 
@@ -46,6 +58,12 @@ menu_supported() {
 # 由选项反推等价命令行 —— 顺便让人学会开关名，下次可以直接带参数跑
 menu_build_flags() {
     MENU_FLAGS=""
+    # 不装状态栏时下面那些开关都无从谈起，等价命令就只有一个
+    if [ "${STATUS_ON}" -eq 0 ]; then
+        [ "${PROFILES_ON}" -eq 1 ] && MENU_FLAGS="--profiles-only"
+        return
+    fi
+    [ "${PROFILES_ON}" -eq 0 ] && MENU_FLAGS="${MENU_FLAGS} --no-profiles"
     [ "${TMUX_ON}" -eq 0 ]  && MENU_FLAGS="${MENU_FLAGS} --no-tmux"
     [ "${ASCII}" -eq 1 ]    && MENU_FLAGS="${MENU_FLAGS} --ascii"
     # --no-dir 连标签栏一起关，这时再给 --tab-dir 就是自相矛盾的命令行
@@ -65,6 +83,10 @@ menu_build_flags() {
 
 # 依赖关系：tmux 层关掉后，下面三项就没有意义了
 menu_dimmed() {
+    case "$1" in
+        TMUX_ON|DIR_ON|TAB_DIR|TITLE_ON|ASCII|DIR_MAX|TITLE_MAX|NOTIFY|DONE_TTL|SYNC_PRICING)
+            [ "${STATUS_ON}" -eq 0 ] && return 0 ;;
+    esac
     case "$1" in
         DIR_ON|TAB_DIR|TITLE_ON|ASCII|DIR_MAX|TITLE_MAX) [ "${TMUX_ON}" -eq 0 ] && return 0 ;;
     esac
@@ -104,7 +126,11 @@ menu_draw() {
     done
 
     menu_build_flags
-    out+="\n  ${D}等价命令: ${R}./install.sh ${MENU_FLAGS:-（全部默认）}\n"
+    if [ "${STATUS_ON}" -eq 0 ] && [ "${PROFILES_ON}" -eq 0 ]; then
+        out+="\n  ${D}两样都没勾，回车会直接退出${R}\n"
+    else
+        out+="\n  ${D}等价命令: ${R}./install.sh ${MENU_FLAGS:-（全部默认）}\n"
+    fi
 
     printf '%b' "${out}"
     MENU_LINES="$(printf '%b' "${out}" | wc -l | tr -d ' ')"

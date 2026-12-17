@@ -23,6 +23,7 @@
 #   ./install.sh --yes              跳过交互菜单，直接按默认装
 #   ./install.sh --pricing-sync     装一个每周同步单价的 LaunchAgent
 #   ./install.sh --profiles-only    只装启动入口（cc-xxx）和 claude-bridge，状态栏 / hook / tmux 都不装
+#   ./install.sh --no-profiles      只装状态栏，装完不问要不要建启动入口
 #
 # 不带任何配置开关、且在终端里运行时，会先弹一个勾选菜单。
 #
@@ -34,7 +35,9 @@ echo
 DRY_RUN=0; ASCII=0; SUBSHELL=0; NO_TMUX=0; NOTIFY=1; DONE_TTL=900
 NO_DIR=0; TAB_DIR=0; NO_PANE_CNT=0; DIR_MAX=28; DIR_FULL=0; NO_TITLE=0; TITLE_MAX=40
 NO_SESS=0; SESS_MAX=16
-NO_MENU=0; PRICING_SYNC=0; PROFILES_ONLY=0
+NO_MENU=0; PRICING_SYNC=0; PROFILES_ONLY=0; NO_PROFILES=0
+# 菜单里勾了「启动入口」就是已经回答过要建，装完直接进向导，不再问一遍
+WIZARD_DIRECT=0
 
 # 记下哪些是用户显式写的 —— 写了开关就说明他知道自己要什么，别再弹菜单打断
 CONFIG_ARGS=0
@@ -65,6 +68,7 @@ while [ $# -gt 0 ]; do
         --no-menu|--yes|-y) NO_MENU=1 ;;
         --pricing-sync)     PRICING_SYNC=1 ;;
         --profiles-only)    PROFILES_ONLY=1 ;;
+        --no-profiles)      NO_PROFILES=1 ;;
         -h|--help)   sed -n '2,26p' "$0"; echo "===== SCRIPT END ====="; exit 0 ;;
         *)           echo "⚠️  未知参数: $1 （已忽略）" ;;
     esac
@@ -81,6 +85,11 @@ if [ "${NO_MENU}" -eq 0 ] && [ "${CONFIG_ARGS}" -eq 0 ] && [ "${PROFILES_ONLY}" 
         if menu_run; then
             NO_TMUX=$((1 - TMUX_ON)); NO_DIR=$((1 - DIR_ON)); NO_TITLE=$((1 - TITLE_ON))
             PRICING_SYNC="${SYNC_PRICING}"
+            if [ "${STATUS_ON}" -eq 0 ] && [ "${PROFILES_ON}" -eq 0 ]; then
+                echo; echo "两样都没勾，什么都没装。"; echo "===== SCRIPT END ====="; exit 0
+            fi
+            [ "${STATUS_ON}" -eq 0 ] && PROFILES_ONLY=1
+            if [ "${PROFILES_ON}" -eq 1 ]; then WIZARD_DIRECT=1; else NO_PROFILES=1; fi
             echo
             echo "   已选: ./install.sh ${MENU_FLAGS:-（全部默认）}"
             echo
@@ -505,11 +514,15 @@ echo
 
 # 装完问一句要不要建入口。和安装菜单同一套条件：只在终端里、没带 --yes 时问，
 # 管道 / CI / 脚本化安装照样一路走完不停。
-if [ "${DRY_RUN}" -eq 0 ] && [ "${NO_MENU}" -eq 0 ] && [ -t 0 ] && [ -t 1 ] \
-   && [ -f "${TOOLS_DIR}/scripts/profile.sh" ]; then
+if [ "${DRY_RUN}" -eq 0 ] && [ "${NO_MENU}" -eq 0 ] && [ "${NO_PROFILES}" -eq 0 ] \
+   && [ -t 0 ] && [ -t 1 ] && [ -f "${TOOLS_DIR}/scripts/profile.sh" ]; then
     echo "===== 8. 启动入口 ====="
     echo
-    bash "${TOOLS_DIR}/scripts/profile.sh" wizard --ask || true
+    if [ "${WIZARD_DIRECT}" -eq 1 ]; then
+        bash "${TOOLS_DIR}/scripts/profile.sh" wizard || true
+    else
+        bash "${TOOLS_DIR}/scripts/profile.sh" wizard --ask || true
+    fi
     echo
 fi
 
