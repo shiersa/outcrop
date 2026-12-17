@@ -7,11 +7,15 @@
 //
 // 定位是数据面正路径 —— 和 statusline（挂了少一行）不同，这东西挂了会话
 // 直接断。所以：
-//   1. 无状态。每个请求独立翻译，进程里不存任何会话数据，随时可重启。
-//   2. 不碰密钥。入站的 x-api-key / Authorization 原样转成上游的 Bearer，
-//      密钥只过手不落盘。
-//   3. 第一版只对准 opencode Go 一个上游，quirk 面可控。挂了退回 cc-go
-//      的 Anthropic 兼容模型，主链路不受影响。
+//  1. 无状态。每个请求独立翻译，进程里不存任何会话数据，随时可重启。
+//  2. 不碰密钥。入站的 x-api-key / Authorization 原样转成上游的 Bearer，
+//     密钥只过手不落盘。
+//  3. 第一版只对准 opencode Go 一个上游，quirk 面可控。挂了退回 cc-go
+//     的 Anthropic 兼容模型，主链路不受影响。
+//
+// --upstream chatgpt 是另一种模式：用 ChatGPT 订阅额度，走官方 Sign in
+// with ChatGPT + Responses API，见 chatgpt.go / chatgpt_auth.go。上面 2、3
+// 两条只说 opencode 模式 —— 订阅模式的 token 只能存在本机。
 //
 // 已知填不了的坑：prompt caching。OpenAI chat completions 没有 cache_control，
 // 长会话 token 开销比走原生 Anthropic 协议大，这是协议层的鸿沟，不是 bug。
@@ -34,30 +38,75 @@ import (
 var buildVersion = "dev"
 
 var (
-	upstream = flag.String("upstream", "", "上游 OpenAI 兼容端点的 base URL，例 https://opencode.ai/zen/go")
-	port     = flag.Int("port", 8399, "本地监听端口")
+	upstream = flag.String("upstream", "", "上游：OpenAI 兼容端点的 base URL（例 https://opencode.ai/zen/go），或 chatgpt（用 ChatGPT 订阅）")
+	port     = flag.Int("port", 8399, "本地监听端口（chatgpt 模式默认 8398）")
+	effort   = flag.String("effort", "", "chatgpt 模式的默认推理强度 low/medium/high/xhigh/max，空 = 模型默认")
 	showVer  = flag.Bool("version", false, "打印版本")
 )
 
+const usage = `用法:
+  claude-bridge --upstream https://opencode.ai/zen/go [--port 8399]
+  claude-bridge --upstream chatgpt [--port 8398] [--effort high]
+  claude-bridge login [--no-browser]   用 ChatGPT 账号登录（chatgpt 模式要先登录）
+  claude-bridge status                 看登录状态
+  claude-bridge logout                 撤销授权并删除本地凭据
+`
+
 func main() {
+	// 子命令先于 flag：login/status/logout 不起代理
+	if len(os.Args) > 1 {
+		if sub, ok := map[string]func() error{
+			"login":  func() error { return runLogin(os.Args[2:]) },
+			"status": runStatus,
+			"logout": runLogout,
+		}[os.Args[1]]; ok {
+			if err := sub(); err != nil {
+				fmt.Fprintln(os.Stderr, "✗", err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
+	flag.Usage = func() { fmt.Fprint(os.Stderr, usage); flag.PrintDefaults() }
 	flag.Parse()
 	if *showVer {
 		fmt.Printf("claude-bridge %s\n", buildVersion)
 		return
 	}
 	if *upstream == "" {
-		fmt.Fprintln(os.Stderr, "✗ 缺 --upstream，例: claude-bridge --upstream https://opencode.ai/zen/go")
+		fmt.Fprint(os.Stderr, "✗ 缺 --upstream\n\n"+usage)
 		os.Exit(1)
 	}
-	base := strings.TrimRight(*upstream, "/")
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/messages", func(w http.ResponseWriter, r *http.Request) { handleMessages(w, r, base) })
 	mux.HandleFunc("/v1/messages/count_tokens", handleCountTokens)
-	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) { proxyModels(w, r, base) })
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `{"ok":true,"upstream":%q,"version":%q}`, base, buildVersion)
-	})
+	var base string
+	if *upstream == "chatgpt" {
+		base = "chatgpt"
+		portSet := false
+		flag.Visit(func(f *flag.Flag) { portSet = portSet || f.Name == "port" })
+		if !portSet {
+			*port = 8398 // 和 opencode 模式的 8399 错开，两个能同时跑
+		}
+		chatgptEffort = *effort
+		if _, err := loadCreds(); err != nil {
+			log.Printf("⚠️  还没登录 ChatGPT，请求会失败 —— 先跑 claude-bridge login")
+		}
+		mux.HandleFunc("/v1/messages", handleChatGPTMessages)
+		mux.HandleFunc("/v1/models", handleChatGPTModels)
+		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+			c, err := loadCreds()
+			fmt.Fprintf(w, `{"ok":true,"upstream":"chatgpt","logged_in":%v,"version":%q}`,
+				err == nil && hasScope(c.Scope, siwcUseScope), buildVersion)
+		})
+	} else {
+		base = strings.TrimRight(*upstream, "/")
+		mux.HandleFunc("/v1/messages", func(w http.ResponseWriter, r *http.Request) { handleMessages(w, r, base) })
+		mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) { proxyModels(w, r, base) })
+		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, `{"ok":true,"upstream":%q,"version":%q}`, base, buildVersion)
+		})
+	}
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	log.Printf("claude-bridge %s 监听 %s -> %s", buildVersion, addr, base)
@@ -78,17 +127,24 @@ var upstreamClient = &http.Client{
 // ---------------------------------------------------------------------------
 
 type aReq struct {
-	Model         string            `json:"model"`
-	MaxTokens     int               `json:"max_tokens"`
-	System        json.RawMessage   `json:"system,omitempty"`
-	Messages      []aMsg            `json:"messages"`
-	Tools         []aTool           `json:"tools,omitempty"`
-	ToolChoice    json.RawMessage   `json:"tool_choice,omitempty"`
-	Temperature   *float64          `json:"temperature,omitempty"`
-	TopP          *float64          `json:"top_p,omitempty"`
-	StopSequences []string          `json:"stop_sequences,omitempty"`
-	Stream        bool              `json:"stream,omitempty"`
-	// thinking / metadata / betas：上游不认，静默丢弃
+	Model         string          `json:"model"`
+	MaxTokens     int             `json:"max_tokens"`
+	System        json.RawMessage `json:"system,omitempty"`
+	Messages      []aMsg          `json:"messages"`
+	Tools         []aTool         `json:"tools,omitempty"`
+	ToolChoice    json.RawMessage `json:"tool_choice,omitempty"`
+	Temperature   *float64        `json:"temperature,omitempty"`
+	TopP          *float64        `json:"top_p,omitempty"`
+	StopSequences []string        `json:"stop_sequences,omitempty"`
+	Stream        bool            `json:"stream,omitempty"`
+	// 以下只有 chatgpt 模式用：opencode 模式照旧丢弃
+	Metadata *struct {
+		UserID string `json:"user_id"`
+	} `json:"metadata,omitempty"`
+	OutputConfig *struct {
+		Effort string `json:"effort"`
+	} `json:"output_config,omitempty"`
+	// betas 等其余字段：上游不认，静默丢弃
 }
 
 type aMsg struct {
@@ -107,6 +163,7 @@ type aBlock struct {
 	IsError   bool            `json:"is_error,omitempty"`
 	Source    *aImgSource     `json:"source,omitempty"`
 	Thinking  string          `json:"thinking,omitempty"`
+	Signature string          `json:"signature,omitempty"`
 }
 
 type aImgSource struct {
@@ -598,8 +655,8 @@ func streamResponse(w http.ResponseWriter, body io.Reader, model string) {
 		},
 	})
 
-	blockIdx := -1     // 当前块编号；-1 = 没有打开的块
-	blockType := ""    // thinking / text / tool
+	blockIdx := -1      // 当前块编号；-1 = 没有打开的块
+	blockType := ""     // thinking / text / tool
 	openAIToolIdx := -1 // OpenAI 侧的 tool_calls[].index，换号 = 换工具
 	finish := ""
 	var usage *oUsage

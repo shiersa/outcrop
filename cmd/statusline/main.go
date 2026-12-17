@@ -1514,6 +1514,8 @@ var widgets = map[string]func(widgetCtx) string{
 		return cMag + n + cReset
 	},
 
+	// chatgpt（cc-gpt，经 bridge 用 ChatGPT 订阅）没有额度查询接口，只在
+	// 用完时收到 429，所以不出 quota 列
 	"quota": func(c widgetCtx) string {
 		switch c.provider {
 		case "anthropic":
@@ -1531,7 +1533,8 @@ var widgets = map[string]func(widgetCtx) string{
 
 	"tokens": func(c widgetCtx) string {
 		if !c.t.SawUsage {
-			if c.provider == "anthropic" || c.provider == "glm" || c.provider == "opencode" {
+			if c.provider == "anthropic" || c.provider == "glm" || c.provider == "opencode" ||
+				c.provider == "chatgpt" {
 				return ""
 			}
 			return cRed + "no usage" + cReset
@@ -1559,9 +1562,9 @@ var widgets = map[string]func(widgetCtx) string{
 				return cYellow + fmt.Sprintf("$%.3f", f) + cReset
 			}
 		}
-		// opencode 也在抑制之列：订阅制，估出来的是折合价不是账单
+		// opencode / chatgpt 也在抑制之列：订阅制，估出来的是折合价不是账单
 		if c.provider == "anthropic" || c.provider == "glm" || c.provider == "local" ||
-			c.provider == "opencode" {
+			c.provider == "opencode" || c.provider == "chatgpt" {
 			return ""
 		}
 		if !c.t.SawUsage {
