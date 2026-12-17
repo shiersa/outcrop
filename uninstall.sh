@@ -73,6 +73,9 @@ cat <<EOF
      ${SL_DIR}/            配置与 cache
      ${HOOK_DIR}/          原始 tmux 主题备份
      ~/.tmux.conf.bak-*    每次改动都留了带时间戳的备份
+     ~/.config/outcrop/    outcrop-profile 建的入口（cc-xxx）和密钥
+                           不想要了先跑 bash ${HOOK_DIR}/tools/scripts/profile.sh unhook
+                           把 shell 启动文件里那一段去掉，再删这个目录
 
    彻底清干净:
      rm -rf ${SL_DIR} ${HOOK_DIR}

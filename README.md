@@ -255,6 +255,54 @@ pane 宽度可以手动拖，**tmux 没有下限，能拖到 1 列**。所以最
 com.apple.quarantine` 去掉隔离属性 —— 二进制没有代码签名，从网络传过去 macOS
 会隔离它，运行时报"无法验证开发者"。包里只含二进制和脚本，没有 `.go` / `go.mod`。
 
+## 多个入口（cc-xxx）
+
+同一台机器上并排开几种 Claude Code：官方账号、ChatGPT 订阅、opencode Go、
+本地模型……每个入口是一条 shell 命令，带自己的配置目录（会话、登录态互不干扰）
+和模型来源。装好 outcrop 后用 `outcrop-profile` 建：
+
+    bash ~/.config/claude-tmux/tools/scripts/profile.sh add cc-own --type claude
+    # 第一次 add 会在 ~/.zshrc（bash 是 ~/.bashrc）末尾加一段加载入口，
+    # 之后 source 一下，就能直接敲 outcrop-profile 了
+
+    outcrop-profile add cc-gpt   --type chatgpt            --model gpt-6.3-astra
+    outcrop-profile add cc-go    --type opencode-go        --model minimax-m3
+    outcrop-profile add cc-goo   --type opencode-go-openai --model glm-5.3
+    outcrop-profile add cc-glm   --type glm                --model glm-5.3
+    outcrop-profile add cc-local --type local --base-url http://127.0.0.1:8080 --model qwen3
+
+    outcrop-profile list           看全部入口
+    outcrop-profile set-key OPENCODE_API_KEY   密钥存进 ~/.config/outcrop/secrets.sh（0600）
+    outcrop-profile login cc-gpt   ChatGPT 登录（每份凭据一次）
+    outcrop-profile remove cc-glm
+
+| 类型 | 来源 | 要什么 |
+|---|---|---|
+| `claude` | Anthropic 官方账号 | 第一次启动时在 Claude Code 里登录 |
+| `chatgpt` | ChatGPT Plus/Pro 订阅，经本地 claude-bridge | `outcrop-profile login` |
+| `opencode-go` | opencode Go 里 Anthropic 兼容的模型 | `OPENCODE_API_KEY` |
+| `opencode-go-openai` | opencode Go 里只有 OpenAI 端点的模型，经 bridge | `OPENCODE_API_KEY` |
+| `glm` | 智谱 GLM | `ZHIPU_API_KEY` |
+| `local` | 本机 / 局域网的 Anthropic 兼容服务 | `--base-url` |
+| `anthropic` | 任意 Anthropic 兼容端点 | `--base-url` `--key-env` |
+| `openai` | 任意 OpenAI 兼容端点，经 bridge | `--upstream` `--key-env` |
+
+启动时 `cc-xxx --model 别的模型` 临时换模型，其余参数原样交给 claude。
+完整选项见 `outcrop-profile help`。几个行为：
+
+- **启动前先查**：ChatGPT 和本地模型会先问 `/v1/models`，模型不在表里直接
+  报错退出，不进 claude；上下文窗口也从那里取（Claude Code 对不认识的模型
+  一律按 20 万算）。
+- **bridge 自动起**：经 bridge 的入口启动时没在跑就在后台拉起。同一来源的
+  入口共用一个端口，不同来源各分一个。
+- **两份 ChatGPT 凭据**（个人 / 公司工作区）：给第二个入口 `--auth-file`，
+  它会分到自己的端口。启动时核对端口上的 bridge 用的是不是这份凭据，免得
+  花错额度。
+- **局域网**：`local` 入口第一个参数给 IP 就换机器：`cc-local --192.168.1.20`。
+- 配置在 `~/.config/outcrop/profiles.d/`，路径都存成 `~/` 开头，整个目录拷到
+  另一台机器能直接用（密钥和 ChatGPT 凭据不要拷：凭据每次刷新都会换，
+  两台机器共用一份会互相顶掉）。升级 outcrop 时 install.sh 会按新版重新生成。
+
 ## 目录
 
     cmd/statusline/   Go 源码，只用标准库
@@ -262,6 +310,8 @@ com.apple.quarantine` 去掉隔离属性 —— 二进制没有代码签名，�
     tmux/setup.sh     managed block 生成
     scripts/register.py  settings.json 注册，事件表集中在这里
     scripts/doctor.sh    完整性核查，只读
+    scripts/profile.sh   outcrop-profile：建 / 删 cc-xxx 入口
+    scripts/profile-lib.sh  入口的运行时，生成时嵌进 ~/.config/outcrop/profiles.sh
     config/*.example  配置模板
 
 ## 状态语义

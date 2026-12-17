@@ -1,0 +1,180 @@
+# outcrop profile 运行时。scripts/profile.sh 生成 ~/.config/outcrop/profiles.sh 时把这份原样嵌进去，
+# 每个入口函数（cc-xxx）都只是一行 _outcrop_launch key=value ... -- "$@"。
+#
+# zsh 和 bash 都会 source 它，写法上的约束：
+#   - local 只在函数开头声明一次。zsh 里对已存在的变量再写一次 `local x`（不带赋值）会把值打印出来。
+#   - 不依赖分词：zsh 默认不对 $var 分词，所有参数都走数组或分支。
+#   - 不用 ${!var} / ${(P)var}：两种 shell 各一套，密钥用 eval 取（变量名在生成时已校验过）。
+#   - 后台起 bridge 用 ( ... & )：直接 & 在 zsh 里会打印 [1] 12345 的作业信息。
+
+_outcrop_banner() {
+  printf '\033]0;CC:%s\007' "$1"
+  printf '\033[1;36m▶ Claude Code 窗口入口: \033[1;33m%s\033[0m\n' "$1"
+}
+
+# 从 /v1/models 的 JSON 里取某个模型的 context_length（bridge 和 bustlepipe 都给这个字段）
+_outcrop_ctx_of() {
+  tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | grep -o '"context_length":[0-9]*' | head -1 | cut -d: -f2
+}
+
+_outcrop_ids_of() {
+  grep -o '"id":"[^"]*"' <<<"$1" | cut -d'"' -f4 | tr '\n' ' '
+}
+
+# 确保 port 上跑着 claude-bridge；没跑就起一个。$1=port $2=upstream $3=凭据文件(可空) $4=effort(可空)
+# 输出 /health 的内容；起不来返回 1。
+_outcrop_bridge_up() {
+  local port="$1" up="$2" authfile="$3" effort="$4"
+  local bridge="$HOME/.config/claude-statusline/claude-bridge"
+  local log="$HOME/.config/claude-statusline/cache/bridge-$port.log"
+  local health i
+  health="$(curl -sf -m 1 "http://127.0.0.1:$port/health" 2>/dev/null)"
+  if [ -z "$health" ]; then
+    [ -x "$bridge" ] || { echo "✗ 没装 claude-bridge —— 重跑一次 outcrop 的 install.sh" >&2; return 1; }
+    mkdir -p "$HOME/.config/claude-statusline/cache"
+    if [ -n "$authfile" ] && [ -n "$effort" ]; then
+      ( OUTCROP_CHATGPT_AUTH="$authfile" nohup "$bridge" --upstream "$up" --port "$port" --effort "$effort" >>"$log" 2>&1 & )
+    elif [ -n "$authfile" ]; then
+      ( OUTCROP_CHATGPT_AUTH="$authfile" nohup "$bridge" --upstream "$up" --port "$port" >>"$log" 2>&1 & )
+    elif [ -n "$effort" ]; then
+      ( nohup "$bridge" --upstream "$up" --port "$port" --effort "$effort" >>"$log" 2>&1 & )
+    else
+      ( nohup "$bridge" --upstream "$up" --port "$port" >>"$log" 2>&1 & )
+    fi
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      sleep 0.1
+      health="$(curl -sf -m 1 "http://127.0.0.1:$port/health" 2>/dev/null)" && break
+    done
+    [ -n "$health" ] || { echo "✗ claude-bridge 在 $port 端口没起来 —— 看日志 $log" >&2; return 1; }
+  fi
+  printf '%s' "$health"
+}
+
+_outcrop_launch() {
+  local name="" type="" label="" dir="" model="" small="" base="" keyenv="" auth="token"
+  local provider="" upstream="" port="" authfile="" effort="" ctx="" skip="0"
+  local k v a prev="" want key="" health models hp re envs ctxsrc=""
+
+  while [ $# -gt 0 ]; do
+    [ "$1" = "--" ] && { shift; break; }
+    k="${1%%=*}"; v="${1#*=}"
+    case "$k" in
+      name) name="$v" ;; type) type="$v" ;; label) label="$v" ;; dir) dir="$v" ;;
+      model) model="$v" ;; small) small="$v" ;; base) base="$v" ;; keyenv) keyenv="$v" ;;
+      auth) auth="$v" ;; provider) provider="$v" ;; upstream) upstream="$v" ;; port) port="$v" ;;
+      authfile) authfile="$v" ;; effort) effort="$v" ;; ctx) ctx="$v" ;; skip) skip="$v" ;;
+    esac
+    shift
+  done
+
+  command -v claude >/dev/null 2>&1 || { echo "✗ 找不到 claude 命令 —— 先装 Claude Code"; return 1; }
+
+  # 局域网入口：第一个参数是 IP（可带 -- 前缀和端口）就换掉 base 里的主机，剩下的照常透传
+  if [ "$type" = "local" ]; then
+    re='^(--)?[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(:[0-9]+)?$'
+    if [[ "${1:-}" =~ $re ]]; then
+      hp="${1#--}"
+      if [[ "$hp" != *:* ]]; then
+        a="${base#*://}"; a="${a%%/*}"
+        [[ "$a" == *:* ]] && hp="$hp:${a##*:}"
+      fi
+      base="http://$hp"; shift
+    fi
+  fi
+
+  # 实际要用的模型：--model 优先于入口默认值
+  want="$model"
+  for a in "$@"; do
+    [ "$prev" = "--model" ] && want="$a"
+    prev="$a"
+    [ "${a#--model=}" != "$a" ] && want="${a#--model=}"
+  done
+
+  if [ -n "$keyenv" ]; then
+    eval "key=\"\${$keyenv:-}\""
+    [ -n "$key" ] || { echo "✗ 没有密钥：环境变量 $keyenv 是空的 —— 设一下：outcrop-profile set-key $keyenv"; return 1; }
+  fi
+
+  envs=(CLAUDE_CONFIG_DIR="$dir")
+
+  case "$type" in
+    claude)
+      [ -n "$model" ] && envs+=(ANTHROPIC_MODEL="$model")
+      ;;
+
+    anthropic)
+      if [ "$auth" = "api-key" ]; then
+        envs+=(ANTHROPIC_AUTH_TOKEN= ANTHROPIC_API_KEY="$key")
+      else
+        envs+=(ANTHROPIC_AUTH_TOKEN="$key" ANTHROPIC_API_KEY=)
+      fi
+      envs+=(ANTHROPIC_BASE_URL="$base" API_TIMEOUT_MS=3000000)
+      ;;
+
+    openai)
+      health="$(_outcrop_bridge_up "$port" "$upstream" "" "")" || return 1
+      grep -qF "\"upstream\":\"$upstream\"" <<<"$health" \
+        || { echo "✗ $port 端口上的 bridge 接的不是 ${upstream}：$health —— 换个端口（outcrop-profile add 时给 --port）"; return 1; }
+      envs+=(ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_AUTH_TOKEN= ANTHROPIC_API_KEY="$key"
+             OUTCROP_UPSTREAM="$upstream" API_TIMEOUT_MS=3000000)
+      ;;
+
+    chatgpt)
+      health="$(_outcrop_bridge_up "$port" chatgpt "$authfile" "$effort")" || return 1
+      grep -q '"upstream":"chatgpt"' <<<"$health" \
+        || { echo "✗ $port 端口上的 bridge 不是 chatgpt 模式：$health —— 换个端口，或重跑 install.sh 换新版 bridge"; return 1; }
+      # 两份凭据（个人 / 公司工作区）各占一个端口；端口上跑的必须是自己那份，否则花的是别人的额度
+      a="${authfile:-$HOME/.config/claude-statusline/chatgpt-auth.json}"
+      if grep -q '"auth_file"' <<<"$health"; then
+        grep -qF "\"auth_file\":\"$a\"" <<<"$health" \
+          || { echo "✗ $port 端口上的 bridge 用的不是这个入口的凭据（要 ${a}）：$health"; return 1; }
+      elif [ -n "$authfile" ]; then
+        echo "✗ $port 端口上的 bridge 是旧版，确认不了凭据文件 —— 重跑 install.sh，再结束旧进程（pkill -f claude-bridge）"; return 1
+      fi
+      grep -q '"logged_in":true' <<<"$health" \
+        || { echo "✗ 还没登录 ChatGPT —— 先跑：outcrop-profile login $name"; return 1; }
+      models="$(curl -sf -m 10 "http://127.0.0.1:$port/v1/models" 2>/dev/null)" \
+        || { echo "✗ 取不到账号的模型表（登录过期或网络不通）—— 看日志 ~/.config/claude-statusline/cache/bridge-${port}.log，必要时 outcrop-profile login $name"; return 1; }
+      grep -q "\"id\":\"$want\"" <<<"$models" \
+        || { echo "✗ 账号模型表里没有 $want —— 现有：$(_outcrop_ids_of "$models")"; return 1; }
+      if [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="账号模型表"; fi
+      envs+=(ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_AUTH_TOKEN= ANTHROPIC_API_KEY=chatgpt
+             API_TIMEOUT_MS=3000000)
+      ;;
+
+    local)
+      models="$(curl -sf -m 3 "$base/v1/models" 2>/dev/null)" \
+        || { echo "✗ $base 上没有服务在跑（或 /v1/models 不通）—— 局域网的话确认 IP 和防火墙"; return 1; }
+      for a in "$model" "$want"; do
+        grep -q "\"id\":\"$a\"" <<<"$models" \
+          || { echo "✗ $base 上没有模型 $a —— 现有：$(_outcrop_ids_of "$models")"; return 1; }
+      done
+      if [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="/v1/models"; fi
+      # 本地模型长 prompt 的 prefill 可能超过默认 10 分钟；流式空闲超时也关掉
+      envs+=(ANTHROPIC_BASE_URL="$base" ANTHROPIC_AUTH_TOKEN="${key:-local}" ANTHROPIC_API_KEY=
+             API_TIMEOUT_MS=1800000 API_FORCE_IDLE_TIMEOUT=0)
+      ;;
+
+    *) echo "✗ 入口 $name 的类型 $type 不认识 —— outcrop 版本不一致？重跑 install.sh"; return 1 ;;
+  esac
+
+  # 第三方模型：所有档位都指向同一个模型，否则后台任务会去找对方没有的 Haiku
+  if [ "$type" != "claude" ]; then
+    envs+=(ANTHROPIC_MODEL="$model" ANTHROPIC_DEFAULT_OPUS_MODEL="$model" ANTHROPIC_DEFAULT_SONNET_MODEL="$model"
+           ANTHROPIC_DEFAULT_HAIKU_MODEL="${small:-$model}" CLAUDE_CODE_SUBAGENT_MODEL="$model")
+  fi
+  [ -n "$provider" ] && envs+=(OUTCROP_PROVIDER="$provider")
+  if [ -n "$ctx" ]; then
+    envs+=(CLAUDE_CODE_MAX_CONTEXT_TOKENS="$ctx")
+    [ -z "$ctxsrc" ] && ctxsrc="入口配置"
+  fi
+
+  mkdir -p "$dir"
+  _outcrop_banner "$label"
+  [ -n "$ctx" ] && echo "  上下文窗口 ${ctx}（来自${ctxsrc}）"
+  if [ "$skip" = "1" ]; then
+    env "${envs[@]}" claude --dangerously-skip-permissions "$@"
+  else
+    env "${envs[@]}" claude "$@"
+  fi
+}

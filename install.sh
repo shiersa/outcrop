@@ -272,7 +272,8 @@ if [ "${DRY_RUN}" -eq 1 ]; then
     echo "   [dry-run] 部署 uninstall.sh / doctor.sh 到 ${TOOLS_DIR}"
 else
     mkdir -p "${TOOLS_DIR}/tmux" "${TOOLS_DIR}/scripts"
-    for rel in uninstall.sh tmux/setup.sh scripts/register.py scripts/doctor.sh; do
+    for rel in uninstall.sh tmux/setup.sh scripts/register.py scripts/doctor.sh \
+               scripts/profile.sh scripts/profile-lib.sh; do
         if [ -f "${ROOT}/${rel}" ]; then
             # 内容一样就别动，免得每次安装都刷新时间戳
             cmp -s "${ROOT}/${rel}" "${TOOLS_DIR}/${rel}" 2>/dev/null \
@@ -285,6 +286,15 @@ else
     echo "✓ ${TOOLS_DIR}/"
     echo "   卸载: bash ${TOOLS_DIR}/uninstall.sh"
     echo "   核查: bash ${TOOLS_DIR}/scripts/doctor.sh"
+    # 已经建过入口的话，按新版运行时重新生成 profiles.sh —— 升级后入口跟着用上新逻辑。
+    # 只重新生成，不碰 shell 启动文件：那一行是用户第一次 add 时同意加的。
+    if ls "${HOME}/.config/outcrop/profiles.d/"*.conf >/dev/null 2>&1; then
+        bash "${TOOLS_DIR}/scripts/profile.sh" regen >/dev/null \
+            && echo "   入口: 已按新版重新生成（outcrop-profile list 查看）" \
+            || echo "   ⚠️  入口重新生成失败 —— 手动跑 bash ${TOOLS_DIR}/scripts/profile.sh regen 看报错"
+    else
+        echo "   入口: bash ${TOOLS_DIR}/scripts/profile.sh add <名字> --type <类型> ...（help 看类型）"
+    fi
 fi
 echo
 

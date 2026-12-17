@@ -96,8 +96,10 @@ func main() {
 		mux.HandleFunc("/v1/models", handleChatGPTModels)
 		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 			c, err := loadCreds()
-			fmt.Fprintf(w, `{"ok":true,"upstream":"chatgpt","logged_in":%v,"version":%q}`,
-				err == nil && hasScope(c.Scope, siwcUseScope), buildVersion)
+			// auth_file：同一台机器可以有多份 ChatGPT 凭据（个人 / 公司工作区各跑一个端口），
+			// 入口据此确认端口上的 bridge 用的是自己那份，免得花错别人的额度。
+			fmt.Fprintf(w, `{"ok":true,"upstream":"chatgpt","logged_in":%v,"auth_file":%q,"version":%q}`,
+				err == nil && hasScope(c.Scope, siwcUseScope), credsPath(), buildVersion)
 		})
 	} else {
 		base = strings.TrimRight(*upstream, "/")
