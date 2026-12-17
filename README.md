@@ -259,7 +259,11 @@ com.apple.quarantine` 去掉隔离属性 —— 二进制没有代码签名，�
 
 同一台机器上并排开几种 Claude Code：官方账号、ChatGPT 订阅、opencode Go、
 本地模型……每个入口是一条 shell 命令，带自己的配置目录（会话、登录态互不干扰）
-和模型来源。装好 outcrop 后用 `outcrop-profile` 建：
+和模型来源。
+
+`install.sh` 在终端里跑完会问一句要不要建入口，答 y 就一问一答地建：选类型、
+起名、填模型，ChatGPT 当场登录，要密钥的当场填。以后再建跑 `outcrop-profile wizard`。
+也可以直接用命令：
 
     bash ~/.config/claude-tmux/tools/scripts/profile.sh add cc-own --type claude
     # 第一次 add 会在 ~/.zshrc（bash 是 ~/.bashrc）末尾加一段加载入口，

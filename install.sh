@@ -437,6 +437,17 @@ else
 fi
 
 echo
+
+# 装完问一句要不要建入口。和安装菜单同一套条件：只在终端里、没带 --yes 时问，
+# 管道 / CI / 脚本化安装照样一路走完不停。
+if [ "${DRY_RUN}" -eq 0 ] && [ "${NO_MENU}" -eq 0 ] && [ -t 0 ] && [ -t 1 ] \
+   && [ -f "${TOOLS_DIR}/scripts/profile.sh" ]; then
+    echo "===== 8. 启动入口 ====="
+    echo
+    bash "${TOOLS_DIR}/scripts/profile.sh" wizard --ask || true
+    echo
+fi
+
 echo "✓ 完成"
 echo
 echo "===== SCRIPT END ====="

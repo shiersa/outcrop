@@ -10,6 +10,7 @@
 #   outcrop-profile remove <名字>
 #   outcrop-profile login <名字>        ChatGPT 类入口登录（每份凭据一次）
 #   outcrop-profile set-key <变量名>    把 API Key 存进 ~/.config/outcrop/secrets.sh（0600）
+#   outcrop-profile wizard              一问一答建入口（install.sh 装完会问要不要跑）
 #   outcrop-profile regen               按已有配置重新生成 profiles.sh（升级后 install.sh 会自动跑）
 #   outcrop-profile unhook              从 shell 启动文件里去掉 outcrop 那几行（入口配置保留）
 #
@@ -107,7 +108,10 @@ conf_get() { # $1=文件 $2=键
 
 # ── 端口：同一来源（上游 + 凭据文件）共用一个 bridge，不同来源各占一个 ──────
 pick_port() { # $1=upstream $2=authfile $3=首选端口 $4=当前入口名（覆盖自己时不算冲突）
-  local f used="" p
+  # 8398 / 8399 是 chatgpt 和 opencode-go-openai 的默认端口，自动分配给别的来源时绕开，
+  # 免得以后再建那两类入口时默认端口已经被占
+  local f used=" 8398 8399 " p
+  used="${used/ $3 / }"
   for f in "${CONF_DIR}"/*.conf; do
     [ -e "$f" ] || continue
     [ "$(basename "$f" .conf)" = "$4" ] && continue
@@ -339,6 +343,8 @@ cmd_add() {
   register_dirs
 
   ok "入口 $name 已加好（$type${model:+ · $model}${port:+ · 端口 $port}，目录 ${dir}）"
+  # 向导里接下来的事（登录、设密钥）会当场问，不用再列
+  [ -n "${OUTCROP_WIZARD:-}" ] && return 0
   echo
   echo "接下来："
   echo "  1. 让当前窗口认得新命令：source $(rc_file)（或新开一个终端）"
@@ -430,6 +436,145 @@ cmd_set_key() {
   ok "已存进 ${SECRETS}（0600）。当前窗口要 source $(rc_file) 才生效"
 }
 
+# ── wizard：一问一答建入口 ───────────────────────────────────────────────
+# 问答只收集参数，真正干活的还是 cmd_add —— 校验、端口分配、写 rc 都只有一份实现。
+# cmd_add / cmd_login 出错会 exit，所以都放在子 shell 里跑：一个入口建失败不该把整个向导带走。
+
+ask() { # $1=提示 $2=默认值 → 输出回答；读不到（EOF）返回 1
+  local ans
+  if [ -n "${2:-}" ]; then printf '%s [%s]: ' "$1" "$2" >&2; else printf '%s: ' "$1" >&2; fi
+  IFS= read -r ans || return 1
+  echo "${ans:-${2:-}}"
+}
+
+yes_no() { # $1=提示 $2=默认 y|n
+  local ans hint="y/N"
+  [ "${2:-n}" = "y" ] && hint="Y/n"
+  printf '%s [%s] ' "$1" "$hint" >&2
+  IFS= read -r ans || return 1
+  case "${ans:-${2:-n}}" in y|Y|yes|是) return 0 ;; *) return 1 ;; esac
+}
+
+has_key() { # 变量在当前环境或 secrets 文件里已经有值
+  local v=""
+  eval "v=\"\${$1:-}\""
+  [ -n "$v" ] && return 0
+  [ -f "$SECRETS" ] && grep -q "^export $1=" "$SECRETS"
+}
+
+wizard_one() {
+  local t type name model base up keyenv auth="" authfile="" ids f others=0
+  local -a extra=()
+  echo >&2
+  echo "入口类型：" >&2
+  echo "  1) claude              Anthropic 官方账号（Pro/Max 订阅或 Console）" >&2
+  echo "  2) chatgpt             ChatGPT Plus/Pro 订阅" >&2
+  echo "  3) opencode-go         opencode Go · Anthropic 兼容的模型（minimax、kimi-k3、qwen…）" >&2
+  echo "  4) opencode-go-openai  opencode Go · 只有 OpenAI 端点的模型（glm、gpt…）" >&2
+  echo "  5) glm                 智谱 GLM" >&2
+  echo "  6) local               本机 / 局域网模型服务（mlx、llama.cpp、ollama…）" >&2
+  echo "  7) anthropic           其他 Anthropic 兼容端点" >&2
+  echo "  8) openai              其他 OpenAI 兼容端点" >&2
+  t="$(ask "选一个（1-8，回车取消）" "")" || return 1
+  case "$t" in
+    1) type=claude ;; 2) type=chatgpt ;; 3) type=opencode-go ;; 4) type=opencode-go-openai ;;
+    5) type=glm ;; 6) type=local ;; 7) type=anthropic ;; 8) type=openai ;;
+    "") return 1 ;;
+    *) echo "✗ 没有这个选项：$t" >&2; return 0 ;;
+  esac
+
+  case "$type" in
+    claude) name=cc-own ;; chatgpt) name=cc-gpt ;; opencode-go) name=cc-go ;;
+    opencode-go-openai) name=cc-goo ;; glm) name=cc-glm ;; local) name=cc-local ;;
+    anthropic) name=cc-api ;; openai) name=cc-oai ;;
+  esac
+  # 默认名已被占用就往后编号，免得回车就撞上「已经有入口」
+  if [ -f "${CONF_DIR}/${name}.conf" ]; then
+    f=2; while [ -f "${CONF_DIR}/${name}${f}.conf" ]; do f=$((f + 1)); done; name="${name}${f}"
+  fi
+  name="$(ask "命令名（以后敲它启动）" "$name")" || return 1
+  if [ -f "${CONF_DIR}/${name}.conf" ]; then
+    echo "✗ 已经有入口 ${name} 了，换个名字重来（要改它：outcrop-profile remove ${name} 再建）" >&2
+    return 0
+  fi
+
+  case "$type" in
+    local)
+      base="$(ask "服务地址（不带 /v1）" "http://127.0.0.1:8080")" || return 1
+      extra+=(--base-url "$base")
+      # 服务在跑的话直接把模型列出来，省得去翻
+      ids="$(curl -sf -m 3 "${base%/}/v1/models" 2>/dev/null | grep -o '"id":"[^"]*"' | cut -d'"' -f4 | tr '\n' ' ')" || true
+      if [ -n "$ids" ]; then echo "   这个服务上的模型：$ids" >&2
+      else echo "   （$base/v1/models 现在连不上，模型名先照你知道的填）" >&2; fi ;;
+    anthropic)
+      base="$(ask "端点地址（不带 /v1）" "")" || return 1
+      keyenv="$(ask "密钥放在哪个环境变量" "")" || return 1
+      auth="$(ask "鉴权方式 token（Bearer）/ api-key（x-api-key）" "token")" || return 1
+      extra+=(--base-url "$base" --key-env "$keyenv" --auth "$auth") ;;
+    openai)
+      up="$(ask "上游地址（不带 /v1）" "")" || return 1
+      keyenv="$(ask "密钥放在哪个环境变量" "")" || return 1
+      extra+=(--upstream "$up" --key-env "$keyenv") ;;
+    chatgpt)
+      # 已经有一个用默认凭据的 chatgpt 入口：这个多半是另一个账号 / 工作区
+      for f in "${CONF_DIR}"/*.conf; do
+        [ -e "$f" ] || continue
+        [ "$(conf_get "$f" type)" = "chatgpt" ] && [ -z "$(conf_get "$f" authfile)" ] && others=1
+      done
+      if [ "$others" -eq 1 ] && yes_no "已有 ChatGPT 入口。这个是另一个账号或工作区（比如公司 Business）吗？" n; then
+        authfile="~/.config/claude-statusline/chatgpt-auth-${name}.json"
+        extra+=(--auth-file "$authfile")
+        echo "   用单独的凭据文件 ${authfile}，和已有的入口分开计额度" >&2
+      fi ;;
+  esac
+  case "$type" in opencode-go|opencode-go-openai) keyenv=OPENCODE_API_KEY ;; glm) keyenv=ZHIPU_API_KEY ;; esac
+
+  if [ "$type" != "claude" ]; then
+    case "$type" in
+      chatgpt) echo "   例：gpt-6.3-astra。登录后模型填错了，启动时会列出账号能用的全部模型" >&2 ;;
+      opencode-go) echo "   例：minimax-m3、kimi-k3、qwen3.8-max" >&2 ;;
+      opencode-go-openai|glm) echo "   例：glm-5.3" >&2 ;;
+    esac
+    model="$(ask "默认模型" "")" || return 1
+    [ -n "$model" ] || { echo "✗ 模型不能空，这个入口没建" >&2; return 0; }
+    extra+=(--model "$model")
+  fi
+  if yes_no "启动时跳过权限确认（--dangerously-skip-permissions）？" n; then extra+=(--skip-permissions); fi
+
+  echo >&2
+  # ${extra[@]+...}：macOS 自带的 bash 3.2 在 set -u 下展开空数组会报 unbound variable
+  if ! ( OUTCROP_WIZARD=1 cmd_add "$name" --type "$type" ${extra[@]+"${extra[@]}"} ); then
+    echo "   这个入口没建成，可以重来" >&2
+    return 0
+  fi
+
+  if [ "$type" = "chatgpt" ] && [ -x "$BRIDGE" ] && yes_no "现在登录 ChatGPT？（会打开浏览器）" y; then
+    ( cmd_login "$name" ) || echo "   登录没完成，以后跑：outcrop-profile login $name" >&2
+  fi
+  if [ -n "$keyenv" ] && ! has_key "$keyenv" && yes_no "现在设密钥 ${keyenv}？" y; then
+    ( cmd_set_key "$keyenv" ) || echo "   没设上，以后跑：outcrop-profile set-key $keyenv" >&2
+  fi
+  return 0
+}
+
+cmd_wizard() {
+  [ -t 0 ] && [ -t 1 ] || die "要在终端里运行（一问一答）"
+  if [ "${1:-}" = "--ask" ]; then
+    echo "启动入口：一条命令开一种 Claude Code（官方账号 / ChatGPT 订阅 / opencode Go / 本地模型…），"
+    echo "各用各的配置目录。以后随时可以 outcrop-profile wizard 再建。"
+    yes_no "现在建一个入口吗？" n || { echo "-  跳过"; return 0; }
+  fi
+  while true; do
+    wizard_one || break
+    echo
+    yes_no "再建一个？" n || break
+  done
+  echo
+  cmd_list
+  [ -f "$PROFILES_SH" ] && echo && echo "新开一个终端（或 source $(rc_file)）后就能用上面这些命令"
+  return 0
+}
+
 case "${1:-help}" in
   add)     shift; cmd_add "$@" ;;
   list|ls) cmd_list ;;
@@ -437,6 +582,7 @@ case "${1:-help}" in
   remove|rm) shift; cmd_remove "$@" ;;
   login)   shift; cmd_login "$@" ;;
   set-key) shift; cmd_set_key "$@" ;;
+  wizard)  shift; cmd_wizard "$@" ;;
   regen)   cmd_regen; ok "已重新生成 $PROFILES_SH" ;;
   unhook)  cmd_unhook ;;
   help|-h|--help) usage ;;
