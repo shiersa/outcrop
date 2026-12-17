@@ -23,7 +23,7 @@ set -uo pipefail
 # install.sh 再补另一样。说明里带上本机现状，重跑时一眼看出哪样已经装过。
 _MENU_ST_DESC="Claude Code 底部的用量 / 上下文 / 额度，tmux 里的忙闲图标"
 [ -x "${HOME}/.config/claude-statusline/claude-statusline" ] && _MENU_ST_DESC="${_MENU_ST_DESC}（已装，勾上=更新）"
-_MENU_PF_DESC="cc-xxx 命令，一条命令开一种模型（官方 / ChatGPT / opencode Go / 本地）"
+_MENU_PF_DESC="一条命令开一种模型（默认叫 cc-xxx，名字可改；官方 / ChatGPT / opencode Go / 本地）"
 _MENU_PF_N="$(ls "${HOME}/.config/outcrop/profiles.d/"*.conf 2>/dev/null | wc -l | tr -d ' ')"
 [ "${_MENU_PF_N}" -gt 0 ] && _MENU_PF_DESC="${_MENU_PF_DESC}（已有 ${_MENU_PF_N} 个，勾上=装完再建）"
 MENU_ITEMS=(

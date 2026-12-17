@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# outcrop 入口管理：生成 cc-xxx 这类启动命令，每个入口一套独立的 Claude Code 配置目录、
+# outcrop 入口管理：生成启动命令（名字随意，默认习惯用 cc- 开头，比如 cc-gpt），每个入口一套独立的 Claude Code 配置目录、
 # 一个模型来源（官方账号 / ChatGPT 订阅 / opencode Go / 智谱 / 本地模型 / 任意兼容端点）。
 #
 # 用法（装好后在 shell 里直接敲 outcrop-profile，首次用 bash 这个脚本的完整路径）：
@@ -143,7 +143,7 @@ hook_rc() {
   {
     echo ""
     echo "$BEGIN_MARK"
-    echo "# outcrop 入口（cc-xxx）和 outcrop-profile 命令；去掉用 outcrop-profile unhook"
+    echo "# outcrop 启动入口和 outcrop-profile 命令；去掉用 outcrop-profile unhook"
     echo "[ -f \"\$HOME/.config/outcrop/profiles.sh\" ] && . \"\$HOME/.config/outcrop/profiles.sh\""
     echo "$END_MARK"
   } >> "$rc"
@@ -292,6 +292,16 @@ cmd_add() {
   if [ -n "$authfile" ]; then
     valid_path "$authfile" || die "凭据路径里有不支持的字符：$authfile"
     authfile="$(norm_path "$authfile")"
+  fi
+
+  # 名字随便起，但不能把已有的命令盖掉：入口是 shell 函数，和 ls、git 同名的话
+  # 敲 ls 就会启动 Claude Code。claude 本身和管理命令无论如何都不行。
+  case "$name" in
+    claude|outcrop-profile|_outcrop*) die "${name} 这个名字不能用（会盖掉 claude 本身或 outcrop 自己的命令）" ;;
+  esac
+  if [ "$force" -ne 1 ] && { type -P "$name" >/dev/null 2>&1 || [ "$(type -t "$name" 2>/dev/null)" = "builtin" ] \
+                             || [ "$(type -t "$name" 2>/dev/null)" = "keyword" ]; }; then
+    die "系统里已经有 ${name} 这个命令了，建成入口会把它盖掉 —— 换个名字（确定要盖就加 --force）"
   fi
 
   mkdir -p "$CONF_DIR"
@@ -494,7 +504,7 @@ wizard_one() {
   if [ -f "${CONF_DIR}/${name}.conf" ]; then
     f=2; while [ -f "${CONF_DIR}/${name}${f}.conf" ]; do f=$((f + 1)); done; name="${name}${f}"
   fi
-  name="$(ask "命令名（以后敲它启动）" "$name")" || return 1
+  name="$(ask "命令名（以后敲它启动；默认 cc- 开头，也可以随便起）" "$name")" || return 1
   if [ -f "${CONF_DIR}/${name}.conf" ]; then
     echo "✗ 已经有入口 ${name} 了，换个名字重来（要改它：outcrop-profile remove ${name} 再建）" >&2
     return 0

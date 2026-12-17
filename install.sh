@@ -22,7 +22,7 @@
 #   ./install.sh --title-max 24     标题最多占几列（默认 40）
 #   ./install.sh --yes              跳过交互菜单，直接按默认装
 #   ./install.sh --pricing-sync     装一个每周同步单价的 LaunchAgent
-#   ./install.sh --profiles-only    只装启动入口（cc-xxx）和 claude-bridge，状态栏 / hook / tmux 都不装
+#   ./install.sh --profiles-only    只装启动入口（默认叫 cc-xxx）和 claude-bridge，状态栏 / hook / tmux 都不装
 #   ./install.sh --no-profiles      只装状态栏，装完不问要不要建启动入口
 #
 # 不带任何配置开关、且在终端里运行时，会先弹一个勾选菜单。

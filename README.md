@@ -193,7 +193,7 @@ pane 宽度可以手动拖，**tmux 没有下限，能拖到 1 列**。所以最
     ./install.sh --no-title     pane 边框仍显示进程名，不显示你输入的内容
     ./install.sh --title-max 24 标题最多占几列（默认 40）
     ./install.sh --pricing-sync 装个 LaunchAgent，每周从 LiteLLM 同步第三方单价
-    ./install.sh --profiles-only 只装启动入口（cc-xxx），状态栏 / hook / tmux 都不装
+    ./install.sh --profiles-only 只装启动入口，状态栏 / hook / tmux 都不装
     ./install.sh --no-profiles  只装状态栏，装完不问要不要建启动入口
 
 `--dir-max` 截断**保末尾不保开头**（`…roject-name-that-exceeds-cap`）——
@@ -257,7 +257,7 @@ pane 宽度可以手动拖，**tmux 没有下限，能拖到 1 列**。所以最
 com.apple.quarantine` 去掉隔离属性 —— 二进制没有代码签名，从网络传过去 macOS
 会隔离它，运行时报"无法验证开发者"。包里只含二进制和脚本，没有 `.go` / `go.mod`。
 
-## 多个入口（cc-xxx）
+## 多个启动入口
 
 同一台机器上并排开几种 Claude Code：官方账号、ChatGPT 订阅、opencode Go、
 本地模型……每个入口是一条 shell 命令，带自己的配置目录（会话、登录态互不干扰）
@@ -298,7 +298,11 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
 | `anthropic` | 任意 Anthropic 兼容端点 | `--base-url` `--key-env` |
 | `openai` | 任意 OpenAI 兼容端点，经 bridge | `--upstream` `--key-env` |
 
-启动时 `cc-xxx --model 别的模型` 临时换模型，其余参数原样交给 claude。
+入口名随便起（字母开头，字母、数字、`-`、`_`），`cc-` 开头只是默认习惯；
+配置目录默认是 `~/.claude-<名字>`（有 `cc-` 前缀会去掉）。和系统里已有的命令
+重名会被拒绝，免得把 `ls`、`git` 这类命令盖掉。
+
+启动时 `<入口名> --model 别的模型` 临时换模型，其余参数原样交给 claude。
 完整选项见 `outcrop-profile help`。几个行为：
 
 - **启动前先查**：ChatGPT 和本地模型会先问 `/v1/models`，模型不在表里直接
@@ -321,7 +325,7 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
     tmux/setup.sh     managed block 生成
     scripts/register.py  settings.json 注册，事件表集中在这里
     scripts/doctor.sh    完整性核查，只读
-    scripts/profile.sh   outcrop-profile：建 / 删 cc-xxx 入口
+    scripts/profile.sh   outcrop-profile：建 / 删启动入口
     scripts/profile-lib.sh  入口的运行时，生成时嵌进 ~/.config/outcrop/profiles.sh
     config/*.example  配置模板
 
