@@ -49,8 +49,9 @@ echo
 
 build_arch() {
     local goos="$1" goarch="$2" out="$3" pkg="${4:-./cmd/statusline}"
+    # -trimpath：不把打包机的源码绝对路径（/Users/<名字>/…）编进发布的二进制
     GOOS="${goos}" GOARCH="${goarch}" CGO_ENABLED=0 \
-        go build -ldflags="${LDFLAGS}" -o "${out}" "${pkg}"
+        go build -trimpath -ldflags="${LDFLAGS}" -o "${out}" "${pkg}"
 }
 
 ARM="${TMPDIR}/${BIN_NAME}.arm64"
