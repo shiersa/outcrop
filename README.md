@@ -290,7 +290,7 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
 | 类型 | 来源 | 要什么 |
 |---|---|---|
 | `claude` | Anthropic 官方账号 | 第一次启动时在 Claude Code 里登录 |
-| `chatgpt` | ChatGPT Plus/Pro 订阅，经本地 claude-bridge | `outcrop-profile login` |
+| `chatgpt` | ChatGPT 订阅（Plus/Pro/Business），经本地 claude-bridge | `outcrop-profile login` |
 | `opencode-go` | opencode Go 里 Anthropic 兼容的模型 | `OPENCODE_API_KEY` |
 | `opencode-go-openai` | opencode Go 里只有 OpenAI 端点的模型，经 bridge | `OPENCODE_API_KEY` |
 | `glm` | 智谱 GLM | `ZHIPU_API_KEY` |
@@ -314,6 +314,11 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
   它会分到自己的端口。启动时核对端口上的 bridge 用的是不是这份凭据，免得
   花错额度。
 - **局域网**：`local` 入口第一个参数给 IP 就换机器：`cc-local --192.168.1.20`。
+- **"Do you want to use this API key?"**：只有 `opencode-go` 这类只认
+  x-api-key 的端点会弹（其余入口走 `ANTHROPIC_AUTH_TOKEN`，不弹），**选 Yes**。
+  默认的 No 会被记住，之后 Claude Code 改要你登录 Claude 账号；选错了就把
+  `~/.claude-<名字>/.claude.json` 里 `customApiKeyResponses.rejected` 那一项删掉
+  （或删整个文件，代价是这个入口的其他设置一起清空）。
 - 配置在 `~/.config/outcrop/profiles.d/`，路径都存成 `~/` 开头，整个目录拷到
   另一台机器能直接用（密钥和 ChatGPT 凭据不要拷：凭据每次刷新都会换，
   两台机器共用一份会互相顶掉）。升级 outcrop 时 install.sh 会按新版重新生成。

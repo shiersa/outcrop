@@ -16,7 +16,7 @@
 #
 # 类型:
 #   claude              Anthropic 官方账号（订阅或 Console），首次启动在 Claude Code 里登录
-#   chatgpt             ChatGPT Plus/Pro 订阅，经本地 claude-bridge
+#   chatgpt             ChatGPT 订阅（Plus/Pro/Business），经本地 claude-bridge
 #   opencode-go         opencode Go 里 Anthropic 兼容的模型（minimax、kimi-k3、qwen…）
 #   opencode-go-openai  opencode Go 里只有 OpenAI 端点的模型（glm、gpt…），经本地 claude-bridge
 #   glm                 智谱 GLM（open.bigmodel.cn）
@@ -480,7 +480,7 @@ wizard_one() {
   echo >&2
   echo "入口类型：" >&2
   echo "  1) claude              Anthropic 官方账号（Pro/Max 订阅或 Console）" >&2
-  echo "  2) chatgpt             ChatGPT Plus/Pro 订阅" >&2
+  echo "  2) chatgpt             ChatGPT 订阅（Plus/Pro/Business）" >&2
   echo "  3) opencode-go         opencode Go · Anthropic 兼容的模型（minimax、kimi-k3、qwen…）" >&2
   echo "  4) opencode-go-openai  opencode Go · 只有 OpenAI 端点的模型（glm、gpt…）" >&2
   echo "  5) glm                 智谱 GLM" >&2

@@ -53,7 +53,7 @@ _outcrop_bridge_up() {
 _outcrop_launch() {
   local name="" type="" label="" dir="" model="" small="" base="" keyenv="" auth="token"
   local provider="" upstream="" port="" authfile="" effort="" ctx="" skip="0"
-  local k v a prev="" want key="" health models hp re envs ctxsrc=""
+  local k v a prev="" want key="" health models hp re envs ctxsrc="" kt=""
 
   while [ $# -gt 0 ]; do
     [ "$1" = "--" ] && { shift; break; }
@@ -105,6 +105,11 @@ _outcrop_launch() {
     anthropic)
       if [ "$auth" = "api-key" ]; then
         envs+=(ANTHROPIC_AUTH_TOKEN= ANTHROPIC_API_KEY="$key")
+        # 端点只认 x-api-key，只能走 ANTHROPIC_API_KEY：Claude Code 第一次会问要不要用，默认是 No。
+        # 它按 key 的后 20 位记答案；配置里还没有这段就提醒一句
+        kt="$key"; [ "${#kt}" -gt 20 ] && kt="${kt:${#kt}-20}"
+        grep -qF -- "\"$kt\"" "$dir/.claude.json" 2>/dev/null \
+          || echo "  第一次启动 Claude Code 会问 \"Do you want to use this API key?\" —— 选 Yes（默认的 No 会让它改要你登录 Claude 账号）"
       else
         envs+=(ANTHROPIC_AUTH_TOKEN="$key" ANTHROPIC_API_KEY=)
       fi
@@ -115,7 +120,9 @@ _outcrop_launch() {
       health="$(_outcrop_bridge_up "$port" "$upstream" "" "")" || return 1
       grep -qF "\"upstream\":\"$upstream\"" <<<"$health" \
         || { echo "✗ $port 端口上的 bridge 接的不是 ${upstream}：$health —— 换个端口（outcrop-profile add 时给 --port）"; return 1; }
-      envs+=(ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_AUTH_TOKEN= ANTHROPIC_API_KEY="$key"
+      # 走 AUTH_TOKEN（Bearer）：ANTHROPIC_API_KEY 会让 Claude Code 弹「要不要用这个 key」，默认选项是 No；
+      # bridge 两种头都认，原样转给上游
+      envs+=(ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_AUTH_TOKEN="$key" ANTHROPIC_API_KEY=
              OUTCROP_UPSTREAM="$upstream" API_TIMEOUT_MS=3000000)
       ;;
 
@@ -138,8 +145,8 @@ _outcrop_launch() {
       grep -q "\"id\":\"$want\"" <<<"$models" \
         || { echo "✗ 账号模型表里没有 $want —— 现有：$(_outcrop_ids_of "$models")"; return 1; }
       if [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="账号模型表"; fi
-      envs+=(ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_AUTH_TOKEN= ANTHROPIC_API_KEY=chatgpt
-             API_TIMEOUT_MS=3000000)
+      envs+=(ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_AUTH_TOKEN=chatgpt ANTHROPIC_API_KEY=
+             API_TIMEOUT_MS=3000000)   # 占位值，bridge 不看；AUTH_TOKEN 不会触发 key 确认框
       ;;
 
     local)
