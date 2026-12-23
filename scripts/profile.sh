@@ -27,6 +27,8 @@
 # 选项:
 #   --model ID          默认模型（claude 以外的类型必填）；启动时 cc-xxx --model 别的 可以临时换
 #   --small-model ID    后台小任务用的模型，默认同 --model
+#   --menu ID,ID,ID     /model 菜单里另外放的模型，最多 3 个（对话里随时切）；
+#                       chatgpt 入口不给就从账号模型表自动取前几个，给 none 关掉
 #   --label 文字        窗口标题和横幅，默认用名字
 #   --dir 路径          Claude Code 配置目录，默认 ~/.claude-<名字去掉 cc->；要以 ~/.claude 开头
 #   --base-url URL      anthropic / local 类型的端点（不带 /v1）
@@ -214,12 +216,13 @@ cmd_add() {
   shift
   valid_name "$name" || die "名字只能是字母开头的字母、数字、- 和 _：$name"
   local type="" model="" small="" label="" dir="" base="" upstream="" keyenv="" auth="" provider=""
-  local port="" authfile="" effort="" ctx="" skip=0 force=0 defport=""
+  local port="" authfile="" effort="" ctx="" skip=0 force=0 defport="" menu="" m rest n
   while [ $# -gt 0 ]; do
     case "$1" in
       --type) type="${2:-}"; shift ;;
       --model) model="${2:-}"; shift ;;
       --small-model) small="${2:-}"; shift ;;
+      --menu) menu="${2:-}"; shift ;;
       --label) label="${2:-}"; shift ;;
       --dir) dir="${2:-}"; shift ;;
       --base-url) base="${2:-}"; shift ;;
@@ -270,6 +273,18 @@ cmd_add() {
   fi
   [ -z "$model" ] || valid_id "$model" || die "模型 ID 里有不支持的字符：$model"
   [ -z "$small" ] || valid_id "$small" || die "模型 ID 里有不支持的字符：$small"
+  if [ -n "$menu" ] && [ "$menu" != "none" ]; then
+    [ "$type" != "claude" ] || die "claude 类型用官方的 /model 菜单，不用 --menu"
+    menu="${menu// /}"; rest="$menu"; n=0
+    while [ -n "$rest" ]; do
+      m="${rest%%,*}"
+      if [ "$m" = "$rest" ]; then rest=""; else rest="${rest#*,}"; fi
+      [ -n "$m" ] || continue
+      valid_id "$m" || die "--menu 里的模型 ID 有不支持的字符：$m"
+      n=$((n + 1))
+    done
+    [ "$n" -le 3 ] || die "--menu 最多 3 个（/model 菜单就那么几格）"
+  fi
   [ -z "$base" ] || valid_url "$base" || die "URL 格式不对：$base"
   [ -z "$upstream" ] || [ "$upstream" = "chatgpt" ] || valid_url "$upstream" || die "URL 格式不对：$upstream"
   [ -z "$keyenv" ] || valid_env "$keyenv" || die "环境变量名不对：$keyenv"
@@ -335,6 +350,7 @@ cmd_add() {
     echo "dir=$dir"
     [ -n "$model" ]    && echo "model=$model"
     [ -n "$small" ]    && echo "small=$small"
+    [ -n "$menu" ]     && echo "menu=$menu"
     [ -n "$base" ]     && echo "base=$base"
     [ -n "$upstream" ] && echo "upstream=$upstream"
     [ -n "$keyenv" ]   && echo "keyenv=$keyenv"
@@ -475,7 +491,7 @@ has_key() { # 变量在当前环境或 secrets 文件里已经有值
 }
 
 wizard_one() {
-  local t type name model base up keyenv auth="" authfile="" ids f others=0
+  local t type name model base up keyenv auth="" authfile="" ids f others=0 menu=""
   local -a extra=()
   echo >&2
   echo "入口类型：" >&2
@@ -550,6 +566,12 @@ wizard_one() {
     model="$(ask "默认模型" "")" || return 1
     [ -n "$model" ] || { echo "✗ 模型不能空，这个入口没建" >&2; return 0; }
     extra+=(--model "$model")
+    case "$type" in
+      chatgpt) echo "   /model 菜单里另外放几个模型，对话里能切。留空 = 从账号模型表自动取前 3 个；none = 不放" >&2 ;;
+      *)       echo "   /model 菜单里另外放几个模型，对话里能切（逗号分隔，最多 3 个）。留空 = 只放默认模型" >&2 ;;
+    esac
+    menu="$(ask "菜单模型" "")" || return 1
+    [ -n "$menu" ] && extra+=(--menu "$menu")
   fi
   if yes_no "启动时跳过权限确认（--dangerously-skip-permissions）？" n; then extra+=(--skip-permissions); fi
 

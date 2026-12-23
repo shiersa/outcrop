@@ -313,6 +313,12 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
 - **两份 ChatGPT 凭据**（个人 / 公司工作区）：给第二个入口 `--auth-file`，
   它会分到自己的端口。启动时核对端口上的 bridge 用的是不是这份凭据，免得
   花错额度。
+- **/model 菜单**：第三方入口的几格都换成这个入口的模型。Opus 一格是入口默认，
+  Haiku 一格是后台小任务（`--small-model`），Sonnet、Fable 和自定义一格放
+  `--menu a,b,c` 给的模型，对话里 /model 随时切。chatgpt 入口不给 `--menu` 就
+  从账号模型表自动取前 3 个，给 `--menu none` 只放默认模型。上下文窗口整个会话
+  一个值，所以取这几个模型里最小的，切过去不会超窗（`--context` 写死的除外）。
+  菜单里回车会保存成新会话的默认，但入口启动时设的默认模型优先；只想这次用，按 `s`。
 - **局域网**：`local` 入口第一个参数给 IP 就换机器：`cc-local --192.168.1.20`。
 - **"Do you want to use this API key?"**：只有 `opencode-go` 这类只认
   x-api-key 的端点会弹（其余入口走 `ANTHROPIC_AUTH_TOKEN`，不弹），**选 Yes**。

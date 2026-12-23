@@ -17,6 +17,18 @@ _outcrop_ctx_of() {
   tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | grep -o '"context_length":[0-9]*' | head -1 | cut -d: -f2
 }
 
+_outcrop_name_of() { # 模型表里的 display_name，没有就用 id
+  local n
+  n="$(tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | grep -o '"display_name":"[^"]*"' | head -1 | cut -d'"' -f4)"
+  printf '%s' "${n:-$2}"
+}
+
+_outcrop_desc_of() { # $1=模型表 $2=id $3=说明 → "说明 · 272k"（模型表里有窗口大小才带）
+  local c
+  c="$(_outcrop_ctx_of "$1" "$2")"
+  if [ -n "$c" ]; then printf '%s · %sk' "$3" "$((c / 1000))"; else printf '%s' "$3"; fi
+}
+
 _outcrop_ids_of() {
   grep -o '"id":"[^"]*"' <<<"$1" | cut -d'"' -f4 | tr '\n' ' '
 }
@@ -54,6 +66,7 @@ _outcrop_launch() {
   local name="" type="" label="" dir="" model="" small="" base="" keyenv="" auth="token"
   local provider="" upstream="" port="" authfile="" effort="" ctx="" skip="0"
   local k v a prev="" want key="" health models hp re envs ctxsrc="" kt=""
+  local menu="" rest p1="" p2="" p3="" np=0 c
 
   while [ $# -gt 0 ]; do
     [ "$1" = "--" ] && { shift; break; }
@@ -63,6 +76,7 @@ _outcrop_launch() {
       model) model="$v" ;; small) small="$v" ;; base) base="$v" ;; keyenv) keyenv="$v" ;;
       auth) auth="$v" ;; provider) provider="$v" ;; upstream) upstream="$v" ;; port) port="$v" ;;
       authfile) authfile="$v" ;; effort) effort="$v" ;; ctx) ctx="$v" ;; skip) skip="$v" ;;
+      menu) menu="$v" ;;
     esac
     shift
   done
@@ -165,10 +179,50 @@ _outcrop_launch() {
     *) echo "✗ 入口 $name 的类型 $type 不认识 —— outcrop 版本不一致？重跑 install.sh"; return 1 ;;
   esac
 
-  # 第三方模型：所有档位都指向同一个模型，否则后台任务会去找对方没有的 Haiku
+  # 第三方模型：/model 菜单的几格都换成这个入口的模型，否则选到 Fable / 后台任务找 Haiku 都会撞上对方没有的模型。
+  #   Opus = 入口默认；Sonnet / Fable / 自定义一格 = 菜单模型（--menu，chatgpt 没配就取账号模型表前几个）；
+  #   Haiku = 后台小任务（--small-model）。名字和说明也换掉，菜单里不会一排同名。
   if [ "$type" != "claude" ]; then
-    envs+=(ANTHROPIC_MODEL="$model" ANTHROPIC_DEFAULT_OPUS_MODEL="$model" ANTHROPIC_DEFAULT_SONNET_MODEL="$model"
-           ANTHROPIC_DEFAULT_HAIKU_MODEL="${small:-$model}" CLAUDE_CODE_SUBAGENT_MODEL="$model")
+    if [ "$menu" = "none" ]; then rest=""
+    elif [ -n "$menu" ]; then rest="$menu"
+    elif [ "$type" = "chatgpt" ]; then rest="$(grep -o '"id":"[^"]*"' <<<"$models" | cut -d'"' -f4 | tr '\n' ',')"
+    else rest=""
+    fi
+    while [ -n "$rest" ] && [ "$np" -lt 3 ]; do
+      a="${rest%%,*}"
+      if [ "$a" = "$rest" ]; then rest=""; else rest="${rest#*,}"; fi
+      [ -n "$a" ] && [ "$a" != "$model" ] && [ "$a" != "$small" ] || continue
+      # 有模型表（chatgpt / local）就核对，账号或服务上没有的跳过，免得菜单里放一个选了就报错的
+      if [ -n "$models" ] && ! grep -q "\"id\":\"$a\"" <<<"$models"; then
+        echo "  ⚠️  菜单模型 $a 不在模型表里，跳过"; continue
+      fi
+      np=$((np + 1))
+      case "$np" in 1) p1="$a" ;; 2) p2="$a" ;; 3) p3="$a" ;; esac
+    done
+    envs+=(ANTHROPIC_MODEL="$model" CLAUDE_CODE_SUBAGENT_MODEL="$model"
+           ANTHROPIC_DEFAULT_OPUS_MODEL="$model"
+           ANTHROPIC_DEFAULT_OPUS_MODEL_NAME="$(_outcrop_name_of "$models" "$model")"
+           ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION="$(_outcrop_desc_of "$models" "$model" 入口默认)"
+           ANTHROPIC_DEFAULT_SONNET_MODEL="${p1:-$model}"
+           ANTHROPIC_DEFAULT_SONNET_MODEL_NAME="$(_outcrop_name_of "$models" "${p1:-$model}")"
+           ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION="$(_outcrop_desc_of "$models" "${p1:-$model}" "$([ -n "$p1" ] && echo 菜单模型 || echo 入口默认)")"
+           ANTHROPIC_DEFAULT_FABLE_MODEL="${p2:-$model}"
+           ANTHROPIC_DEFAULT_FABLE_MODEL_NAME="$(_outcrop_name_of "$models" "${p2:-$model}")"
+           ANTHROPIC_DEFAULT_FABLE_MODEL_DESCRIPTION="$(_outcrop_desc_of "$models" "${p2:-$model}" "$([ -n "$p2" ] && echo 菜单模型 || echo 入口默认)")"
+           ANTHROPIC_DEFAULT_HAIKU_MODEL="${small:-$model}"
+           ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME="$(_outcrop_name_of "$models" "${small:-$model}")"
+           ANTHROPIC_DEFAULT_HAIKU_MODEL_DESCRIPTION="$(_outcrop_desc_of "$models" "${small:-$model}" 后台小任务)")
+    [ -n "$p3" ] && envs+=(ANTHROPIC_CUSTOM_MODEL_OPTION="$p3"
+           ANTHROPIC_CUSTOM_MODEL_OPTION_NAME="$(_outcrop_name_of "$models" "$p3")"
+           ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION="$(_outcrop_desc_of "$models" "$p3" 菜单模型)")
+    # 上下文窗口是整个会话一个值：对话里能切到的模型取最小的，切过去不会超窗。--context 写死的不动。
+    if [ "$ctxsrc" != "" ] && [ -n "$ctx" ] && [ "$ctxsrc" != "入口配置" ]; then
+      for a in "$p1" "$p2" "$p3"; do
+        [ -n "$a" ] || continue
+        c="$(_outcrop_ctx_of "$models" "$a")"
+        if [ -n "$c" ] && [ "$c" -lt "$ctx" ]; then ctx="$c"; ctxsrc="菜单里各模型的最小值"; fi
+      done
+    fi
   fi
   [ -n "$provider" ] && envs+=(OUTCROP_PROVIDER="$provider")
   if [ -n "$ctx" ]; then
