@@ -25,7 +25,7 @@ _MENU_ST_DESC="Claude Code 底部的用量 / 上下文 / 额度，tmux 里的忙
 [ -x "${HOME}/.config/claude-statusline/claude-statusline" ] && _MENU_ST_DESC="${_MENU_ST_DESC}（已装，勾上=更新）"
 _MENU_PF_DESC="一条命令开一种模型（默认叫 cc-xxx，名字可改；官方 / ChatGPT / opencode Go / 本地）"
 _MENU_PF_N="$(ls "${HOME}/.config/outcrop/profiles.d/"*.conf 2>/dev/null | wc -l | tr -d ' ')"
-[ "${_MENU_PF_N}" -gt 0 ] && _MENU_PF_DESC="${_MENU_PF_DESC}（已有 ${_MENU_PF_N} 个，照常保留并更新；再建用 outcrop-profile wizard）"
+[ "${_MENU_PF_N}" -gt 0 ] && _MENU_PF_DESC="${_MENU_PF_DESC}（已有 ${_MENU_PF_N} 个，保留并更新）"
 MENU_ITEMS=(
     "装什么|head|||装哪些部分（只装一样也行，以后重跑 install.sh 补另一样）|||"
     "装什么|bool|STATUS_ON|状态栏|${_MENU_ST_DESC}|||"
@@ -44,6 +44,15 @@ MENU_ITEMS=(
     "行为|num|DONE_TTL|done 褪色秒数|跑完的绿色多久褪成灰，0 = 不褪|0|1800|300"
     "行为|bool|SYNC_PRICING|每周同步第三方单价|DeepSeek 这类调价频繁，从 LiteLLM 拉，装个 LaunchAgent|||"
 )
+# 装过的机器：最上面放一个「只更新」，光标默认停在它上面，回车就是 --update。
+# 下面的选项照样能改，改完在任意一项上回车就按改过的装。
+if [ -n "${PRESET_FROM:-}" ]; then
+    MENU_ITEMS=(
+        "更新|action|UPDATE|⟳ 只更新程序，配置不变|按现在的选项重装（下面那些就是现在的配置）|||"
+        "更新|head|||或者改下面的选项，改完回车|||"
+        "${MENU_ITEMS[@]}"
+    )
+fi
 
 # 初始值取 install.sh 已经算好的那份（全新安装 = 默认值；装过 = 上次的选项），
 # 单独 source 这个文件时退回默认值。
@@ -58,6 +67,23 @@ TMUX_ON=$((1 - ${NO_TMUX:-0})); DIR_ON=$((1 - ${NO_DIR:-0})); TAB_DIR="${TAB_DIR
 TITLE_ON=$((1 - ${NO_TITLE:-0})); ASCII="${ASCII:-0}"
 DIR_MAX="${DIR_MAX:-28}"; TITLE_MAX="${TITLE_MAX:-40}"; NOTIFY="${NOTIFY:-1}"; DONE_TTL="${DONE_TTL:-900}"
 SYNC_PRICING="${PRICING_SYNC:-0}"
+# 现有配置的快照：在「只更新」上回车时把改过的选项还原回来
+_MENU_SNAP="STATUS_ON=${STATUS_ON} PROFILES_ON=${PROFILES_ON} TMUX_ON=${TMUX_ON} DIR_ON=${DIR_ON} TAB_DIR=${TAB_DIR}"
+_MENU_SNAP="${_MENU_SNAP} TITLE_ON=${TITLE_ON} ASCII=${ASCII} DIR_MAX=${DIR_MAX} TITLE_MAX=${TITLE_MAX}"
+_MENU_SNAP="${_MENU_SNAP} NOTIFY=${NOTIFY} DONE_TTL=${DONE_TTL} SYNC_PRICING=${SYNC_PRICING}"
+
+# 开关串归一成「排好序的 开关=值」，用来判断菜单里的选择和现有配置是不是一样
+_menu_norm() {
+    local w prev="" out=""
+    for w in $1; do
+        case "$w" in
+            ''|*[!0-9]*) [ -n "$prev" ] && out="$out $prev"; prev="$w" ;;
+            *) prev="$prev=$w" ;;
+        esac
+    done
+    [ -n "$prev" ] && out="$out $prev"
+    printf '%s\n' $out | grep -v '^--no-profiles$' | sort | tr '\n' ' '
+}
 
 MENU_FLAGS=""
 
@@ -122,7 +148,7 @@ menu_draw() {
     out+="  ${B}outcrop 安装选项${R}\n"
     out+="  ${D}↑↓ 移动   空格 开关   ←→ 改数值   回车 开始安装   q 取消${R}\n"
     if [ -n "${PRESET_FROM:-}" ]; then
-        out+="  ${G}已按${PRESET_FROM}填好 —— 直接回车 = 只更新程序，配置不变${R}\n"
+        out+="  ${D}下面的选项已按${PRESET_FROM}填好${R}\n"
     fi
     out+="\n"
 
@@ -135,7 +161,9 @@ menu_draw() {
         local mark ptr="  " dim=""
         menu_dimmed "${key}" && dim="${D}"
         [ "${i}" -eq "${cur}" ] && ptr="${C}▸${R} "
-        if [ "${type}" = "bool" ]; then
+        if [ "${type}" = "action" ]; then
+            out+="  ${ptr}${G}${B}${label}${R}  ${D}${desc}${R}\n"
+        elif [ "${type}" = "bool" ]; then
             if [ "$(eval echo \$"${key}")" -eq 1 ]; then mark="${G}[✓]${R}"; else mark="${D}[ ]${R}"; fi
             out+="  ${ptr}${dim}${mark}${dim} ${label}${R}  ${D}${desc}${R}\n"
         else
@@ -149,7 +177,13 @@ menu_draw() {
     if [ "${STATUS_ON}" -eq 0 ] && [ "${PROFILES_ON}" -eq 0 ]; then
         out+="\n  ${D}两样都没勾，回车会直接退出${R}\n"
     else
-        out+="\n  ${D}等价命令: ${R}./install.sh ${MENU_FLAGS:-（全部默认）}\n"
+        if [ -n "${PRESET_FROM:-}" ] && [ "$(_menu_norm "${MENU_FLAGS}")" = "$(_menu_norm "${PRESET}")" ]; then
+            out+="\n  ${D}等价命令: ${R}./install.sh --update  ${G}（只更新程序，配置不变）${R}\n"
+        elif [ -n "${PRESET_FROM:-}" ]; then
+            out+="\n  ${D}等价命令: ${R}./install.sh ${MENU_FLAGS:-（全部默认）}  ${D}（和现在的配置不一样）${R}\n"
+        else
+            out+="\n  ${D}等价命令: ${R}./install.sh ${MENU_FLAGS:-（全部默认）}\n"
+        fi
     fi
 
     printf '%b' "${out}"
@@ -238,6 +272,8 @@ menu_run() {
                 fi ;;
             ''|$'\n'|$'\r')
                 stty "${saved}" 2>/dev/null; printf '\033[?25h'; trap - INT TERM
+                # 在「只更新」上回车：不管刚才改过什么，都按现有配置装
+                [ "${type}" = "action" ] && eval "${_MENU_SNAP}"
                 menu_build_flags
                 return 0 ;;
             q|Q)
