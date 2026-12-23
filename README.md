@@ -315,7 +315,8 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
 | `chatgpt` | ChatGPT 订阅（Plus/Pro/Business），经本地 claude-bridge | `outcrop-profile login` |
 | `opencode-go` | opencode Go 里 Anthropic 兼容的模型 | `OPENCODE_API_KEY` |
 | `opencode-go-openai` | opencode Go 里只有 OpenAI 端点的模型，经 bridge | `OPENCODE_API_KEY` |
-| `glm` | 智谱 GLM | `ZHIPU_API_KEY` |
+| `glm` | 智谱 GLM（国内站） | `ZHIPU_API_KEY` |
+| `zai` | Z.ai GLM（国际站） | `ZAI_API_KEY` |
 | `local` | 本机 / 局域网的 Anthropic 兼容服务 | `--base-url` |
 | `anthropic` | 任意 Anthropic 兼容端点 | `--base-url` `--key-env` |
 | `openai` | 任意 OpenAI 兼容端点，经 bridge | `--upstream` `--key-env` |
@@ -341,10 +342,14 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
 - **两份 ChatGPT 凭据**（个人 / 公司工作区）：给第二个入口 `--auth-file`，
   它会分到自己的端口。启动时核对端口上的 bridge 用的是不是这份凭据，免得
   花错额度。
+- **`--model latest`**：每次启动从模型表取最新的主线模型（按发布时间，跳过 `glm-5.3-flash`、
+  `glm-4.5-air` 这类「另一个模型名加后缀」的变体），出新模型不用改配置。chatgpt、glm、zai、
+  local 都能用；向导里 chatgpt / glm / zai 默认就是它。opencode 的模型表混着各家、各端点的
+  模型，latest 挑不准，写具体模型名。
 - **/model 菜单**：第三方入口的几格都换成这个入口的模型。Opus 一格是入口默认，
   Haiku 一格是后台小任务（`--small-model`），Sonnet、Fable 和自定义一格放
-  `--menu a,b,c` 给的模型，对话里 /model 随时切。chatgpt 入口不给 `--menu` 就
-  从账号模型表自动取前 3 个，给 `--menu none` 只放默认模型。上下文窗口整个会话
+  `--menu a,b,c` 给的模型，对话里 /model 随时切。chatgpt / glm / zai 入口不给 `--menu`
+  就每次启动从模型表取最新的 3 个，给 `--menu none` 只放默认模型。上下文窗口整个会话
   一个值，所以取这几个模型里最小的，切过去不会超窗（`--context` 写死的除外）。
   菜单里回车会保存成新会话的默认，但入口启动时设的默认模型优先；只想这次用，按 `s`。
 - **局域网**：`local` 入口第一个参数给 IP 就换机器：`cc-local --192.168.1.20`。

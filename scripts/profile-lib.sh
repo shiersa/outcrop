@@ -17,10 +17,50 @@ _outcrop_ctx_of() {
   tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | grep -o '"context_length":[0-9]*' | head -1 | cut -d: -f2
 }
 
-_outcrop_name_of() { # 模型表里的 display_name，没有就用 id
-  local n
-  n="$(tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | grep -o '"display_name":"[^"]*"' | head -1 | cut -d'"' -f4)"
+_outcrop_name_of() { # 模型表里的 display_name（opencode 叫 name），没有就用 id
+  local n l
+  l="$(tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | head -1)"
+  n="$(grep -o '"display_name":"[^"]*"' <<<"$l" | head -1 | cut -d'"' -f4)"
+  [ -n "$n" ] || n="$(grep -o '"name":"[^"]*"' <<<"$l" | head -1 | cut -d'"' -f4)"
   printf '%s' "${n:-$2}"
+}
+
+# 模型表 → 按发布时间从新到旧的 id，一行一个，跳过变体。
+#   时间取 created_at（智谱 / z.ai，ISO 字符串）或 created（opencode，unix 秒），字典序就是时间序；
+#   都没有（ChatGPT 全是 1970）就保留上游给的顺序（稳定排序）。
+#   变体 = 名字是另一个模型加 -后缀（glm-5.3-flash、glm-4.5-air、glm-5-turbo）：
+#   latest 和自动菜单都该挑主线，不该挑到 glm-5.3-flashx-legal 这种专用款。
+_outcrop_ranked() {
+  local all ids id x v line k tab
+  tab="$(printf '\t')"
+  all="$(tr '{' '\n' <<<"$1" | grep '"id":"' | while IFS= read -r line; do
+      id="$(grep -o '"id":"[^"]*"' <<<"$line" | head -1 | cut -d'"' -f4)"
+      k="$(grep -o '"created_at":"[^"]*"' <<<"$line" | head -1 | cut -d'"' -f4)"
+      [ -n "$k" ] || k="$(grep -o '"created":[0-9]*' <<<"$line" | head -1 | cut -d: -f2)"
+      printf '%s\t%s\n' "${k:-0}" "$id"
+    done)"
+  [ -n "$all" ] || return 0
+  ids="$(cut -f2 <<<"$all")"
+  sort -s -r -t "$tab" -k1,1 <<<"$all" | cut -f2 | while IFS= read -r id; do
+    v=0
+    while IFS= read -r x; do
+      if [ "$x" != "$id" ] && [ "${id#"$x"-}" != "$id" ]; then v=1; break; fi
+    done <<<"$ids"
+    [ "$v" -eq 0 ] && echo "$id"
+  done
+}
+
+# 入口默认模型写 latest：每次启动换成模型表里最新的主线模型。改的是调用方的 model / want
+#（bash 和 zsh 的函数都是动态作用域）。
+_outcrop_resolve_latest() {
+  local r
+  [ "$model" = "latest" ] || [ "$want" = "latest" ] || return 0
+  r="$(_outcrop_ranked "$models" | head -1)"
+  [ -n "$r" ] || { echo "✗ 拿不到模型表，latest 解析不了 —— 检查网络，或启动时 --model 指定一个"; return 1; }
+  echo "  latest → $r"
+  [ "$model" = "latest" ] && model="$r"
+  [ "$want" = "latest" ] && want="$r"
+  return 0
 }
 
 _outcrop_desc_of() { # $1=模型表 $2=id $3=说明 → "说明 · 272k"（模型表里有窗口大小才带）
@@ -128,6 +168,17 @@ _outcrop_launch() {
         envs+=(ANTHROPIC_AUTH_TOKEN="$key" ANTHROPIC_API_KEY=)
       fi
       envs+=(ANTHROPIC_BASE_URL="$base" API_TIMEOUT_MS=3000000)
+      # 智谱 / z.ai / opencode 都有 /v1/models：拿来解析 latest、核对模型、填 /model 菜单。
+      # 密钥从 stdin 喂给 curl（-K -），不出现在 ps 里。拿不到不拦启动，只是这几样做不了。
+      if [ "$auth" = "api-key" ]; then a="x-api-key: $key"; else a="Authorization: Bearer $key"; fi
+      models="$(printf 'header = "%s"\n' "$a" | curl -sf -m 5 -K - -H 'anthropic-version: 2023-06-01' "${base%/}/v1/models" 2>/dev/null)" || models=""
+      grep -q '"id":"' <<<"$models" || models=""
+      _outcrop_resolve_latest || return 1
+      if [ -z "$models" ]; then
+        echo "  （${base%/}/v1/models 拿不到，模型没核对）"
+      elif ! grep -q "\"id\":\"$want\"" <<<"$models"; then
+        echo "  ⚠️  模型表里没有 ${want}，照样启动（端点可能认别名）—— 现有：$(_outcrop_ids_of "$models")"
+      fi
       ;;
 
     openai)
@@ -156,6 +207,7 @@ _outcrop_launch() {
         || { echo "✗ 还没登录 ChatGPT —— 先跑：outcrop-profile login $name"; return 1; }
       models="$(curl -sf -m 10 "http://127.0.0.1:$port/v1/models" 2>/dev/null)" \
         || { echo "✗ 取不到账号的模型表（登录过期或网络不通）—— 看日志 ~/.config/claude-statusline/cache/bridge-${port}.log，必要时 outcrop-profile login $name"; return 1; }
+      _outcrop_resolve_latest || return 1
       grep -q "\"id\":\"$want\"" <<<"$models" \
         || { echo "✗ 账号模型表里没有 $want —— 现有：$(_outcrop_ids_of "$models")"; return 1; }
       if [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="账号模型表"; fi
@@ -168,6 +220,7 @@ _outcrop_launch() {
     local)
       models="$(curl -sf -m 3 "$base/v1/models" 2>/dev/null)" \
         || { echo "✗ $base 上没有服务在跑（或 /v1/models 不通）—— 局域网的话确认 IP 和防火墙"; return 1; }
+      _outcrop_resolve_latest || return 1
       for a in "$model" "$want"; do
         grep -q "\"id\":\"$a\"" <<<"$models" \
           || { echo "✗ $base 上没有模型 $a —— 现有：$(_outcrop_ids_of "$models")"; return 1; }
@@ -187,7 +240,9 @@ _outcrop_launch() {
   if [ "$type" != "claude" ]; then
     if [ "$menu" = "none" ]; then rest=""
     elif [ -n "$menu" ]; then rest="$menu"
-    elif [ "$type" = "chatgpt" ]; then rest="$(grep -o '"id":"[^"]*"' <<<"$models" | cut -d'"' -f4 | tr '\n' ',')"
+    # 自动取：ChatGPT 和 GLM 系（智谱 / z.ai）的模型表就是「这个账号在这个端点能用的」。
+    # opencode 的表混着它所有端点、各家的模型（gpt、grok 在 Anthropic 端点上用不了），不能自动取
+    elif [ "$type" = "chatgpt" ] || [ "$provider" = "glm" ]; then rest="$(_outcrop_ranked "$models" | tr '\n' ',')"
     else rest=""
     fi
     while [ -n "$rest" ] && [ "$np" -lt 3 ]; do

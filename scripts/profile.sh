@@ -19,16 +19,18 @@
 #   chatgpt             ChatGPT 订阅（Plus/Pro/Business），经本地 claude-bridge
 #   opencode-go         opencode Go 里 Anthropic 兼容的模型（minimax、kimi-k3、qwen…）
 #   opencode-go-openai  opencode Go 里只有 OpenAI 端点的模型（glm、gpt…），经本地 claude-bridge
-#   glm                 智谱 GLM（open.bigmodel.cn）
+#   glm                 智谱 GLM（国内站 open.bigmodel.cn，ZHIPU_API_KEY）
+#   zai                 Z.ai GLM（国际站 api.z.ai，ZAI_API_KEY）
 #   local               本机 / 局域网的 Anthropic 兼容服务（mlx、llama.cpp、ollama…）
 #   anthropic           任意 Anthropic 兼容端点（要给 --base-url 和 --key-env）
 #   openai              任意 OpenAI 兼容端点，经本地 claude-bridge（要给 --upstream 和 --key-env）
 #
 # 选项:
-#   --model ID          默认模型（claude 以外的类型必填）；启动时 cc-xxx --model 别的 可以临时换
+#   --model ID          默认模型（claude 以外的类型必填）；启动时 cc-xxx --model 别的 可以临时换。
+#                       写 latest = 每次启动取模型表里最新的主线模型（chatgpt / glm / zai / local）
 #   --small-model ID    后台小任务用的模型，默认同 --model
 #   --menu ID,ID,ID     /model 菜单里另外放的模型，最多 3 个（对话里随时切）；
-#                       chatgpt 入口不给就从账号模型表自动取前几个，给 none 关掉
+#                       chatgpt / glm / zai 入口不给就从模型表自动取最新的几个，给 none 关掉
 #   --label 文字        窗口标题和横幅，默认用名字
 #   --dir 路径          Claude Code 配置目录，默认 ~/.claude-<名字去掉 cc->；要以 ~/.claude 开头
 #   --base-url URL      anthropic / local 类型的端点（不带 /v1）
@@ -46,7 +48,8 @@
 #
 # 例子:
 #   outcrop-profile add cc-own --type claude
-#   outcrop-profile add cc-gpt --type chatgpt --model gpt-6.3-astra
+#   outcrop-profile add cc-gpt --type chatgpt --model latest
+#   outcrop-profile add cc-glm --type glm --model latest
 #   outcrop-profile add cc-gpt-biz --type chatgpt --model gpt-6.3-astra \
 #       --auth-file ~/.config/claude-statusline/chatgpt-auth-biz.json
 #   outcrop-profile add cc-go --type opencode-go --model minimax-m3
@@ -253,6 +256,9 @@ cmd_add() {
     opencode-go-openai)
       type=openai; upstream="https://opencode.ai/zen/go"
       keyenv="${keyenv:-OPENCODE_API_KEY}"; provider="${provider:-opencode}"; defport=8399 ;;
+    zai)
+      type=anthropic; base="https://api.z.ai/api/anthropic"; auth="${auth:-token}"
+      keyenv="${keyenv:-ZAI_API_KEY}"; provider="${provider:-glm}" ;;
     glm)
       type=anthropic; base="https://open.bigmodel.cn/api/anthropic"; auth="${auth:-token}"
       keyenv="${keyenv:-ZHIPU_API_KEY}"; provider="${provider:-glm}" ;;
@@ -265,7 +271,7 @@ cmd_add() {
       [ -n "$upstream" ] || die "openai 类型要给 --upstream"
       [ -n "$keyenv" ] || die "openai 类型要给 --key-env（密钥所在的环境变量名）"
       defport=8400 ;;
-    "") die "缺 --type（claude / chatgpt / opencode-go / opencode-go-openai / glm / local / anthropic / openai）" ;;
+    "") die "缺 --type（claude / chatgpt / opencode-go / opencode-go-openai / glm / zai / local / anthropic / openai）" ;;
     *) die "不认识的类型：$type" ;;
   esac
 
@@ -500,21 +506,22 @@ wizard_one() {
   echo "  2) chatgpt             ChatGPT 订阅（Plus/Pro/Business）" >&2
   echo "  3) opencode-go         opencode Go · Anthropic 兼容的模型（minimax、kimi-k3、qwen…）" >&2
   echo "  4) opencode-go-openai  opencode Go · 只有 OpenAI 端点的模型（glm、gpt…）" >&2
-  echo "  5) glm                 智谱 GLM" >&2
-  echo "  6) local               本机 / 局域网模型服务（mlx、llama.cpp、ollama…）" >&2
-  echo "  7) anthropic           其他 Anthropic 兼容端点" >&2
-  echo "  8) openai              其他 OpenAI 兼容端点" >&2
-  t="$(ask "选一个（1-8，回车取消）" "")" || return 1
+  echo "  5) glm                 智谱 GLM（国内站）" >&2
+  echo "  6) zai                 Z.ai GLM（国际站）" >&2
+  echo "  7) local               本机 / 局域网模型服务（mlx、llama.cpp、ollama…）" >&2
+  echo "  8) anthropic           其他 Anthropic 兼容端点" >&2
+  echo "  9) openai              其他 OpenAI 兼容端点" >&2
+  t="$(ask "选一个（1-9，回车取消）" "")" || return 1
   case "$t" in
     1) type=claude ;; 2) type=chatgpt ;; 3) type=opencode-go ;; 4) type=opencode-go-openai ;;
-    5) type=glm ;; 6) type=local ;; 7) type=anthropic ;; 8) type=openai ;;
+    5) type=glm ;; 6) type=zai ;; 7) type=local ;; 8) type=anthropic ;; 9) type=openai ;;
     "") return 1 ;;
     *) echo "✗ 没有这个选项：$t" >&2; return 0 ;;
   esac
 
   case "$type" in
     claude) name=cc-own ;; chatgpt) name=cc-gpt ;; opencode-go) name=cc-go ;;
-    opencode-go-openai) name=cc-goo ;; glm) name=cc-glm ;; local) name=cc-local ;;
+    opencode-go-openai) name=cc-goo ;; glm) name=cc-glm ;; zai) name=cc-zai ;; local) name=cc-local ;;
     anthropic) name=cc-api ;; openai) name=cc-oai ;;
   esac
   # 默认名已被占用就往后编号，免得回车就撞上「已经有入口」
@@ -556,19 +563,22 @@ wizard_one() {
         echo "   用单独的凭据文件 ${authfile}，和已有的入口分开计额度" >&2
       fi ;;
   esac
-  case "$type" in opencode-go|opencode-go-openai) keyenv=OPENCODE_API_KEY ;; glm) keyenv=ZHIPU_API_KEY ;; esac
+  case "$type" in opencode-go|opencode-go-openai) keyenv=OPENCODE_API_KEY ;; glm) keyenv=ZHIPU_API_KEY ;; zai) keyenv=ZAI_API_KEY ;; esac
 
   if [ "$type" != "claude" ]; then
+    local defmodel=""
     case "$type" in
-      chatgpt) echo "   例：gpt-6.3-astra。登录后模型填错了，启动时会列出账号能用的全部模型" >&2 ;;
+      chatgpt|glm|zai)
+        echo "   latest = 每次启动取最新的主线模型（出新模型不用改配置）；也可以写死一个，比如 $([ "$type" = chatgpt ] && echo gpt-6.3-astra || echo glm-5.4)" >&2
+        defmodel=latest ;;
       opencode-go) echo "   例：minimax-m3、kimi-k3、qwen3.8-max" >&2 ;;
-      opencode-go-openai|glm) echo "   例：glm-5.3" >&2 ;;
+      opencode-go-openai) echo "   例：glm-5.3" >&2 ;;
     esac
-    model="$(ask "默认模型" "")" || return 1
+    model="$(ask "默认模型" "$defmodel")" || return 1
     [ -n "$model" ] || { echo "✗ 模型不能空，这个入口没建" >&2; return 0; }
     extra+=(--model "$model")
     case "$type" in
-      chatgpt) echo "   /model 菜单里另外放几个模型，对话里能切。留空 = 从账号模型表自动取前 3 个；none = 不放" >&2 ;;
+      chatgpt|glm|zai) echo "   /model 菜单里另外放几个模型，对话里能切。留空 = 每次启动从模型表取最新的 3 个；none = 不放" >&2 ;;
       *)       echo "   /model 菜单里另外放几个模型，对话里能切（逗号分隔，最多 3 个）。留空 = 只放默认模型" >&2 ;;
     esac
     menu="$(ask "菜单模型" "")" || return 1
