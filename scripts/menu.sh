@@ -25,7 +25,7 @@ _MENU_ST_DESC="Claude Code 底部的用量 / 上下文 / 额度，tmux 里的忙
 [ -x "${HOME}/.config/claude-statusline/claude-statusline" ] && _MENU_ST_DESC="${_MENU_ST_DESC}（已装，勾上=更新）"
 _MENU_PF_DESC="一条命令开一种模型（默认叫 cc-xxx，名字可改；官方 / ChatGPT / opencode Go / 本地）"
 _MENU_PF_N="$(ls "${HOME}/.config/outcrop/profiles.d/"*.conf 2>/dev/null | wc -l | tr -d ' ')"
-[ "${_MENU_PF_N}" -gt 0 ] && _MENU_PF_DESC="${_MENU_PF_DESC}（已有 ${_MENU_PF_N} 个，勾上=装完再建）"
+[ "${_MENU_PF_N}" -gt 0 ] && _MENU_PF_DESC="${_MENU_PF_DESC}（已有 ${_MENU_PF_N} 个，照常保留并更新；再建用 outcrop-profile wizard）"
 MENU_ITEMS=(
     "装什么|head|||装哪些部分（只装一样也行，以后重跑 install.sh 补另一样）|||"
     "装什么|bool|STATUS_ON|状态栏|${_MENU_ST_DESC}|||"
@@ -45,9 +45,19 @@ MENU_ITEMS=(
     "行为|bool|SYNC_PRICING|每周同步第三方单价|DeepSeek 这类调价频繁，从 LiteLLM 拉，装个 LaunchAgent|||"
 )
 
-STATUS_ON=1; PROFILES_ON=1
-TMUX_ON=1; DIR_ON=1; TAB_DIR=0; TITLE_ON=1; ASCII=0
-DIR_MAX=28; TITLE_MAX=40; NOTIFY=1; DONE_TTL=900; SYNC_PRICING=0
+# 初始值取 install.sh 已经算好的那份（全新安装 = 默认值；装过 = 上次的选项），
+# 单独 source 这个文件时退回默认值。
+STATUS_ON=$((1 - ${PROFILES_ONLY:-0}))
+# 启动入口：全新安装默认勾（装完进向导）；装过但没建入口的，默认不勾 —— 回车只更新，不追问
+if [ "${_MENU_PF_N}" -gt 0 ] || [ -z "${PRESET_FROM:-}" ] || [ "${PROFILES_ONLY:-0}" -eq 1 ]; then
+    PROFILES_ON=1
+else
+    PROFILES_ON=0
+fi
+TMUX_ON=$((1 - ${NO_TMUX:-0})); DIR_ON=$((1 - ${NO_DIR:-0})); TAB_DIR="${TAB_DIR:-0}"
+TITLE_ON=$((1 - ${NO_TITLE:-0})); ASCII="${ASCII:-0}"
+DIR_MAX="${DIR_MAX:-28}"; TITLE_MAX="${TITLE_MAX:-40}"; NOTIFY="${NOTIFY:-1}"; DONE_TTL="${DONE_TTL:-900}"
+SYNC_PRICING="${PRICING_SYNC:-0}"
 
 MENU_FLAGS=""
 
@@ -78,6 +88,12 @@ menu_build_flags() {
     [ "${NOTIFY}" -eq 0 ]   && MENU_FLAGS="${MENU_FLAGS} --no-notify"
     [ "${DONE_TTL}" -ne 900 ] && MENU_FLAGS="${MENU_FLAGS} --done-ttl ${DONE_TTL}"
     [ "${SYNC_PRICING}" -eq 1 ] && MENU_FLAGS="${MENU_FLAGS} --pricing-sync"
+    # 菜单里没有的几项（install.sh 已从记录里读好），原样带上，免得更新时丢掉
+    [ "${SUBSHELL:-0}" -eq 1 ]     && MENU_FLAGS="${MENU_FLAGS} --subshell"
+    [ "${NO_PANE_CNT:-0}" -eq 1 ]  && MENU_FLAGS="${MENU_FLAGS} --no-pane-count"
+    [ "${NO_SESS:-0}" -eq 1 ]      && MENU_FLAGS="${MENU_FLAGS} --no-session"
+    [ "${SESS_MAX:-16}" -ne 16 ]   && MENU_FLAGS="${MENU_FLAGS} --session-max ${SESS_MAX}"
+    [ "${DIR_FULL:-0}" -eq 1 ]     && MENU_FLAGS="${MENU_FLAGS} --dir-full"
     MENU_FLAGS="${MENU_FLAGS# }"
 }
 
@@ -104,7 +120,11 @@ menu_draw() {
     local B=$'\033[1m' D=$'\033[2m' C=$'\033[36m' G=$'\033[32m' R=$'\033[0m'
 
     out+="  ${B}outcrop 安装选项${R}\n"
-    out+="  ${D}↑↓ 移动   空格 开关   ←→ 改数值   回车 开始安装   q 取消${R}\n\n"
+    out+="  ${D}↑↓ 移动   空格 开关   ←→ 改数值   回车 开始安装   q 取消${R}\n"
+    if [ -n "${PRESET_FROM:-}" ]; then
+        out+="  ${G}已按${PRESET_FROM}填好 —— 直接回车 = 只更新程序，配置不变${R}\n"
+    fi
+    out+="\n"
 
     for item in "${MENU_ITEMS[@]}"; do
         IFS='|' read -r s type key label desc _min _max _step <<< "${item}"

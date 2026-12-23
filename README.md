@@ -195,6 +195,7 @@ pane 宽度可以手动拖，**tmux 没有下限，能拖到 1 列**。所以最
     ./install.sh --pricing-sync 装个 LaunchAgent，每周从 LiteLLM 同步第三方单价
     ./install.sh --profiles-only 只装启动入口，状态栏 / hook / tmux 都不装
     ./install.sh --no-profiles  只装状态栏，装完不问要不要建启动入口
+    ./install.sh --update       只更新程序，按上次装的选项来（见下面「更新」）
 
 `--dir-max` 截断**保末尾不保开头**（`…roject-name-that-exceeds-cap`）——
 这套缩写的前提就是「末级留全名，那才是你要认的名字」，从右边砍掉的恰恰是它。
@@ -211,6 +212,27 @@ pane 宽度可以手动拖，**tmux 没有下限，能拖到 1 列**。所以最
 卸载：
 
     ./uninstall.sh
+
+## 更新（配置不变，只换程序）
+
+    outcrop-update              有新版就下载、校验、装上
+    outcrop-update --check      只看有没有新版
+
+没有 `outcrop-update` 命令（没建过启动入口）就用
+`bash ~/.config/claude-tmux/tools/scripts/update.sh`，参数一样。
+
+它下载最新 release 的自解压包，核对 sha256，再跑 `install.sh --update`：
+按上次装的选项重装，不弹菜单、不进建入口的向导。入口配置、密钥、ChatGPT
+登录本来就不会被安装动到，已有入口按新版重新生成。
+
+上次的选项记在 `~/.config/claude-tmux/install-options`，每次安装都会更新。
+手动下载新包时也一样：`bash outcrop-<版本>.sh --update`，或者不带参数跑，
+菜单里已经按上次的选项勾好，直接回车就是只更新。`--update` 后面还能再跟
+开关，叠加在记录上（`--update --ascii`）。
+
+v1.4.2 之前装的机器没有记录，第一次更新时从装好的文件反推：装没装状态栏、
+通知、done 褪色、标题宽度、单价同步能推出来；ASCII、目录宽度这类只写进了
+tmux 配置的项推不出来，按默认装。调过这几项的，第一次用菜单装，记录就有了。
 
 ## 在别的 Mac 上安装（免 Go）
 
@@ -337,6 +359,7 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
     scripts/register.py  settings.json 注册，事件表集中在这里
     scripts/doctor.sh    完整性核查，只读
     scripts/profile.sh   outcrop-profile：建 / 删启动入口
+    scripts/update.sh    outcrop-update：下载新版，按上次的选项更新
     scripts/profile-lib.sh  入口的运行时，生成时嵌进 ~/.config/outcrop/profiles.sh
     config/*.example  配置模板
 

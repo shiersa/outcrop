@@ -184,6 +184,7 @@ cmd_regen() {
     echo "# 由 outcrop-profile 生成，勿手改 —— 改入口用 outcrop-profile add/remove，配置在 ${CONF_DIR/#$HOME/~}/"
     echo "[ -f \"\$HOME/.config/outcrop/secrets.sh\" ] && . \"\$HOME/.config/outcrop/secrets.sh\""
     echo "outcrop-profile() { bash \"\$HOME/.config/claude-tmux/tools/scripts/profile.sh\" \"\$@\"; }"
+    echo "outcrop-update() { bash \"\$HOME/.config/claude-tmux/tools/scripts/update.sh\" \"\$@\"; }"
     echo ""
     cat "$LIB"
     echo ""

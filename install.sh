@@ -24,8 +24,10 @@
 #   ./install.sh --pricing-sync     装一个每周同步单价的 LaunchAgent
 #   ./install.sh --profiles-only    只装启动入口（默认叫 cc-xxx）和 claude-bridge，状态栏 / hook / tmux 都不装
 #   ./install.sh --no-profiles      只装状态栏，装完不问要不要建启动入口
+#   ./install.sh --update           只更新程序：按上次装的选项重装，不弹菜单、不问建入口
 #
-# 不带任何配置开关、且在终端里运行时，会先弹一个勾选菜单。
+# 不带任何配置开关、且在终端里运行时，会先弹一个勾选菜单（已装过的话，上次的选项已填好）。
+# 每次装完都把选项记进 ~/.config/claude-tmux/install-options，--update 和菜单都从这里读。
 #
 set -uo pipefail
 
@@ -35,7 +37,7 @@ echo
 DRY_RUN=0; ASCII=0; SUBSHELL=0; NO_TMUX=0; NOTIFY=1; DONE_TTL=900
 NO_DIR=0; TAB_DIR=0; NO_PANE_CNT=0; DIR_MAX=28; DIR_FULL=0; NO_TITLE=0; TITLE_MAX=40
 NO_SESS=0; SESS_MAX=16
-NO_MENU=0; PRICING_SYNC=0; PROFILES_ONLY=0; NO_PROFILES=0
+NO_MENU=0; PRICING_SYNC=0; PROFILES_ONLY=0; NO_PROFILES=0; UPDATE=0
 # 菜单里勾了「启动入口」就是已经回答过要建，装完直接进向导，不再问一遍
 WIZARD_DIRECT=0
 
@@ -43,10 +45,63 @@ WIZARD_DIRECT=0
 CONFIG_ARGS=0
 for a in "$@"; do
     case "${a}" in
-        --dry-run|-h|--help|--no-menu|--yes|-y) ;;
+        --dry-run|-h|--help|--no-menu|--yes|-y|--update) ;;
         --*) CONFIG_ARGS=1 ;;
     esac
+    [ "${a}" = "--update" ] && UPDATE=1
 done
+
+# ---------------------------------------------------------------------------
+# 上次的选项：菜单拿来当初始值，--update 直接照装 —— 升级不该把用户调过的东西打回默认。
+# 有记录读记录；没有（v1.4.2 之前装的）就从装好的文件反推能推的那几项。
+# ---------------------------------------------------------------------------
+OPTS_FILE="${HOME}/.config/claude-tmux/install-options"
+PRESET=""; PRESET_FROM=""
+infer_flags() {
+    local sl="${HOME}/.config/claude-statusline/claude-statusline"
+    local hook="${HOME}/.config/claude-tmux/state.sh" f="" v
+    if [ ! -x "${sl}" ]; then
+        # 没有状态栏但有入口脚本 = 当初只装了入口
+        [ -f "${HOME}/.config/claude-tmux/tools/scripts/profile.sh" ] && echo "--profiles-only"
+        return
+    fi
+    if [ ! -f "${hook}" ]; then
+        f="${f} --no-tmux"
+    else
+        v="$(sed -n 's/^NOTIFY=//p' "${hook}" | head -1)";     [ "${v}" = "0" ] && f="${f} --no-notify"
+        v="$(sed -n 's/^DONE_TTL=//p' "${hook}" | head -1)";   [ -n "${v}" ] && [ "${v}" != "900" ] && f="${f} --done-ttl ${v}"
+        v="$(sed -n 's/^TITLE=//p' "${hook}" | head -1)";      [ "${v}" = "0" ] && f="${f} --no-title"
+        v="$(sed -n 's/^TITLE_FILL=//p' "${hook}" | head -1)"; [ -n "${v}" ] && [ "${v}" != "40" ] && f="${f} --title-max ${v}"
+    fi
+    if [ -f "${HOME}/Library/LaunchAgents/com.outcrop.pricing-sync.plist" ] \
+       || [ -f "${HOME}/.config/systemd/user/outcrop-pricing-sync.timer" ]; then
+        f="${f} --pricing-sync"
+    fi
+    echo "${f# }"
+}
+if [ -f "${OPTS_FILE}" ]; then
+    PRESET="$(sed -n 's/^flags=//p' "${OPTS_FILE}" | head -1)"
+    PRESET_FROM="上次安装（$(sed -n 's/^version=//p' "${OPTS_FILE}" | head -1)）"
+elif [ -x "${HOME}/.config/claude-statusline/claude-statusline" ] \
+     || [ -f "${HOME}/.config/claude-tmux/tools/scripts/profile.sh" ]; then
+    PRESET="$(infer_flags)"
+    PRESET_FROM="现有安装反推（目录宽度、ASCII 这类只在 tmux 配置里的项按默认）"
+fi
+# 只在用户自己没写配置开关时套用：写了开关就是要按开关装
+# --update 后面再跟的开关叠加在记录上（比如 --update --ascii）
+if { [ "${CONFIG_ARGS}" -eq 0 ] || [ "${UPDATE}" -eq 1 ]; } && [ -n "${PRESET_FROM}" ]; then
+    # shellcheck disable=SC2086  # 记录里只有开关和数字，按空格拆正是要的
+    set -- ${PRESET} "$@"
+fi
+if [ "${UPDATE}" -eq 1 ]; then
+    if [ -z "${PRESET_FROM}" ]; then
+        echo "✗ 这台机器上没装过 outcrop，没什么可更新的 —— 去掉 --update 正常安装"
+        echo; echo "===== SCRIPT END ====="; exit 1
+    fi
+    echo "只更新程序，选项沿用${PRESET_FROM}："
+    echo "   ${PRESET:-（全部默认）}"
+    echo
+fi
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -69,7 +124,8 @@ while [ $# -gt 0 ]; do
         --pricing-sync)     PRICING_SYNC=1 ;;
         --profiles-only)    PROFILES_ONLY=1 ;;
         --no-profiles)      NO_PROFILES=1 ;;
-        -h|--help)   sed -n '2,26p' "$0"; echo "===== SCRIPT END ====="; exit 0 ;;
+        --update)           NO_MENU=1; NO_PROFILES=1 ;;
+        -h|--help)   awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "$0"; echo "===== SCRIPT END ====="; exit 0 ;;
         *)           echo "⚠️  未知参数: $1 （已忽略）" ;;
     esac
     shift
@@ -78,7 +134,7 @@ done
 # 交互菜单。只在终端里、且没写任何配置开关时弹 —— 管道里、CI 里、
 # 已经写明开关的场合都必须安静走默认值，否则脚本化安装会卡死在没人按的菜单前。
 MENU_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/menu.sh"
-if [ "${NO_MENU}" -eq 0 ] && [ "${CONFIG_ARGS}" -eq 0 ] && [ "${PROFILES_ONLY}" -eq 0 ] && [ -f "${MENU_SH}" ]; then
+if [ "${NO_MENU}" -eq 0 ] && [ "${CONFIG_ARGS}" -eq 0 ] && [ -f "${MENU_SH}" ]; then
     # shellcheck source=scripts/menu.sh
     . "${MENU_SH}"
     if menu_supported; then
@@ -88,8 +144,14 @@ if [ "${NO_MENU}" -eq 0 ] && [ "${CONFIG_ARGS}" -eq 0 ] && [ "${PROFILES_ONLY}" 
             if [ "${STATUS_ON}" -eq 0 ] && [ "${PROFILES_ON}" -eq 0 ]; then
                 echo; echo "两样都没勾，什么都没装。"; echo "===== SCRIPT END ====="; exit 0
             fi
-            [ "${STATUS_ON}" -eq 0 ] && PROFILES_ONLY=1
-            if [ "${PROFILES_ON}" -eq 1 ]; then WIZARD_DIRECT=1; else NO_PROFILES=1; fi
+            PROFILES_ONLY=$((1 - STATUS_ON))
+            # 还没有入口：勾了就是要建，装完直接进向导。已经有入口：勾着只是「照常保留」，
+            # 装完不再追问（回车 = 只更新）；要再建用 outcrop-profile wizard
+            if [ "${PROFILES_ON}" -eq 0 ] || ls "${HOME}/.config/outcrop/profiles.d/"*.conf >/dev/null 2>&1; then
+                NO_PROFILES=1
+            else
+                WIZARD_DIRECT=1
+            fi
             echo
             echo "   已选: ./install.sh ${MENU_FLAGS:-（全部默认）}"
             echo
@@ -137,6 +199,41 @@ fi
 
 run() { if [ "${DRY_RUN}" -eq 1 ]; then echo "   [dry-run] $*"; else eval "$@"; fi; }
 
+# 这次装的选项记下来，下次菜单和 --update 用。只记「装成什么样」的开关，
+# --no-profiles / --yes 这类只管这一次流程的不记。
+save_options() {
+    [ "${DRY_RUN}" -eq 1 ] && return 0
+    local f="" ver=""
+    if [ "${PROFILES_ONLY}" -eq 1 ]; then
+        f="--profiles-only"
+    else
+        [ "${NO_TMUX}" -eq 1 ] && [ "${TMUX_AUTO_SKIP:-0}" -eq 0 ] && f="${f} --no-tmux"
+        [ "${ASCII}" -eq 1 ]       && f="${f} --ascii"
+        [ "${SUBSHELL}" -eq 1 ]    && f="${f} --subshell"
+        if [ "${NO_DIR}" -eq 1 ]; then f="${f} --no-dir"; elif [ "${TAB_DIR}" -eq 1 ]; then f="${f} --tab-dir"; fi
+        [ "${NO_PANE_CNT}" -eq 1 ] && f="${f} --no-pane-count"
+        [ "${NO_SESS}" -eq 1 ]     && f="${f} --no-session"
+        [ "${SESS_MAX}" -ne 16 ]   && f="${f} --session-max ${SESS_MAX}"
+        [ "${DIR_MAX}" -ne 28 ]    && f="${f} --dir-max ${DIR_MAX}"
+        [ "${DIR_FULL}" -eq 1 ]    && f="${f} --dir-full"
+        [ "${NO_TITLE}" -eq 1 ]    && f="${f} --no-title"
+        [ "${TITLE_MAX}" -ne 40 ]  && f="${f} --title-max ${TITLE_MAX}"
+        [ "${NOTIFY}" -eq 0 ]      && f="${f} --no-notify"
+        [ "${DONE_TTL}" -ne 900 ]  && f="${f} --done-ttl ${DONE_TTL}"
+        [ "${PRICING_SYNC}" -eq 1 ] && f="${f} --pricing-sync"
+    fi
+    if [ -f "${ROOT}/VERSION" ]; then ver="$(head -1 "${ROOT}/VERSION")"
+    else ver="$(git -C "${ROOT}" describe --tags --always --dirty 2>/dev/null || echo dev)"
+    fi
+    mkdir -p "$(dirname "${OPTS_FILE}")"
+    {
+        echo "# outcrop 上次安装的选项 —— install.sh 的菜单拿它当初始值，--update 照它装。可以手改。"
+        echo "version=${ver}"
+        echo "date=$(date '+%Y-%m-%d %H:%M')"
+        echo "flags=${f# }"
+    } > "${OPTS_FILE}"
+}
+
 # ---------------------------------------------------------------------------
 # --profiles-only：只要 cc-xxx 入口的机器（不用 tmux、不要状态栏）。
 # 装两样东西就够：入口管理脚本，和 chatgpt / opencode-go-openai 类入口要的 claude-bridge。
@@ -174,7 +271,8 @@ if [ "${PROFILES_ONLY}" -eq 1 ]; then
         echo "✓ ${BRIDGE}"
     fi
 
-    for rel in scripts/profile.sh scripts/profile-lib.sh; do
+    for rel in scripts/profile.sh scripts/profile-lib.sh scripts/update.sh; do
+        [ -f "${ROOT}/${rel}" ] || continue
         cmp -s "${ROOT}/${rel}" "${TOOLS_DIR}/${rel}" 2>/dev/null || cp "${ROOT}/${rel}" "${TOOLS_DIR}/${rel}"
         chmod 0755 "${TOOLS_DIR}/${rel}"
     done
@@ -184,13 +282,19 @@ if [ "${PROFILES_ONLY}" -eq 1 ]; then
     fi
     echo
 
-    if [ "${NO_MENU}" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+    save_options
+    if [ "${UPDATE}" -eq 1 ]; then
+        :
+    elif ls "${HOME}/.config/outcrop/profiles.d/"*.conf >/dev/null 2>&1; then
+        echo "再建入口：outcrop-profile wizard"
+    elif [ "${NO_MENU}" -eq 0 ] && [ "${NO_PROFILES}" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
         bash "${TOOLS_DIR}/scripts/profile.sh" wizard || true
     else
         echo "建入口：bash ${TOOLS_DIR}/scripts/profile.sh wizard（一问一答）"
         echo "    或：bash ${TOOLS_DIR}/scripts/profile.sh add <名字> --type <类型> ...（help 看全部选项）"
     fi
     echo
+    echo "以后更新：outcrop-update（或 bash ${TOOLS_DIR}/scripts/update.sh），配置不变"
     echo "以后不要了：bash ${TOOLS_DIR}/scripts/profile.sh unhook，再删 ~/.config/outcrop 和 ${TOOLS_DIR}"
     echo "以后想加状态栏：不带 --profiles-only 再跑一次 install.sh，已建的入口会自动接上"
     echo
@@ -218,7 +322,7 @@ if [ "${NO_TMUX}" -eq 0 ] && command -v tmux >/dev/null 2>&1; then
     [ -z "${TMUX:-}" ] && echo "   ⚠️  不在 tmux 会话内 —— 读不到现有 window-status-format，标签栏部分会跳过"
 elif [ "${NO_TMUX}" -eq 0 ]; then
     echo "⚠️  未找到 tmux，自动跳过状态图标层"
-    NO_TMUX=1
+    NO_TMUX=1; TMUX_AUTO_SKIP=1   # 不是用户选的，不记进 install-options：以后装了 tmux 再更新会补上
 fi
 echo
 
@@ -347,7 +451,7 @@ if [ "${DRY_RUN}" -eq 1 ]; then
 else
     mkdir -p "${TOOLS_DIR}/tmux" "${TOOLS_DIR}/scripts"
     for rel in uninstall.sh tmux/setup.sh scripts/register.py scripts/doctor.sh \
-               scripts/profile.sh scripts/profile-lib.sh; do
+               scripts/profile.sh scripts/profile-lib.sh scripts/update.sh; do
         if [ -f "${ROOT}/${rel}" ]; then
             # 内容一样就别动，免得每次安装都刷新时间戳
             cmp -s "${ROOT}/${rel}" "${TOOLS_DIR}/${rel}" 2>/dev/null \
@@ -526,6 +630,8 @@ if [ "${DRY_RUN}" -eq 0 ] && [ "${NO_MENU}" -eq 0 ] && [ "${NO_PROFILES}" -eq 0 
     echo
 fi
 
+save_options
 echo "✓ 完成"
+echo "   以后更新：outcrop-update（或 bash ${TOOLS_DIR}/scripts/update.sh），配置不变"
 echo
 echo "===== SCRIPT END ====="
