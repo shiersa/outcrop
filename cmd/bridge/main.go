@@ -89,6 +89,7 @@ func main() {
 			*port = 8398 // 和 opencode 模式的 8399 错开，两个能同时跑
 		}
 		chatgptEffort = *effort
+		planStateOn = true
 		if _, err := loadCreds(); err != nil {
 			log.Printf("⚠️  还没登录 ChatGPT，请求会失败 —— 先跑 claude-bridge login")
 		}

@@ -19,6 +19,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1288,6 +1289,40 @@ func renderOpencodeQuota() string {
 	return strings.Join(segs, sep)
 }
 
+// renderChatGPTPlan：ChatGPT 订阅入口的「额度」格。
+// OpenAI 不给剩余额度（实测响应头和响应体都没有），bridge 只能记下最近一次请求的结果，
+// 写在 cache/chatgpt-state-<端口>.json。端口取自 ANTHROPIC_BASE_URL：个人 / 公司两份凭据
+// 各占一个端口，状态不串。
+func renderChatGPTPlan() string {
+	label := cGray + "ChatGPT 订阅" + cReset
+	u, err := url.Parse(os.Getenv("ANTHROPIC_BASE_URL"))
+	if err != nil || u.Port() == "" {
+		return label
+	}
+	b, err := os.ReadFile(filepath.Join(cacheDir, "chatgpt-state-"+u.Port()+".json"))
+	if err != nil {
+		return label
+	}
+	var st struct {
+		State string `json:"state"`
+		At    int64  `json:"at"`
+	}
+	if json.Unmarshal(b, &st) != nil {
+		return label
+	}
+	at := time.Unix(st.At, 0).Format("15:04")
+	switch st.State {
+	case "limit":
+		// 什么时候恢复 OpenAI 不说；下一次请求成功 bridge 会改回 ok
+		return cRed + "ChatGPT 额度用完 " + at + cReset
+	case "ineligible":
+		return cRed + "账号不能用订阅" + cReset
+	case "auth":
+		return cRed + "ChatGPT 要重新登录" + cReset
+	}
+	return label
+}
+
 // dig 在嵌套结构里找第一个匹配的 key。
 // 响应结构未公开确认，所以宽松匹配 —— 跑 --verify 看真实字段名。
 // fieldSpec 是一个字段候选：名字 + 可选的「兄弟字段必须等于某值」约束。
@@ -1514,8 +1549,8 @@ var widgets = map[string]func(widgetCtx) string{
 		return cMag + n + cReset
 	},
 
-	// chatgpt（cc-gpt，经 bridge 用 ChatGPT 订阅）没有额度查询接口，只在
-	// 用完时收到 429，所以不出 quota 列
+	// chatgpt（经 bridge 用 ChatGPT 订阅）没有额度查询接口，只在用完时收到错误码。
+	// 这一格只说明「走的是订阅」，bridge 记下撞限额 / 被拒时变红（见 renderChatGPTPlan）
 	"quota": func(c widgetCtx) string {
 		switch c.provider {
 		case "anthropic":
@@ -1527,6 +1562,8 @@ var widgets = map[string]func(widgetCtx) string{
 			return renderGLMQuota()
 		case "opencode":
 			return renderOpencodeQuota()
+		case "chatgpt":
+			return renderChatGPTPlan()
 		}
 		return ""
 	},
@@ -1553,6 +1590,12 @@ var widgets = map[string]func(widgetCtx) string{
 		// 折合价，不是开销。而它渲染成光秃秃的 $88.946，没有任何标记，
 		// 看着就像真实账单。与其展示一个会被误读的数，不如不展示。
 		if isSubscription(c.in.RateLimits) {
+			return ""
+		}
+		// ChatGPT 订阅和本地模型不按 token 收钱。Claude Code 对不认识的模型照样报
+		// total_cost_usd（按它自己的价目估的），放过去就是一个像账单的假数字，
+		// 所以这两种要在读 total_cost_usd 之前就挡掉
+		if c.provider == "chatgpt" || c.provider == "local" {
 			return ""
 		}
 		// 按量付费：优先用 Claude Code 自己算的花费 —— 它知道真实计费，

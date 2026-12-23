@@ -625,10 +625,13 @@ func closeOpen(outs map[int]*outState, sink aSink) {
 func explainUpstream(status int, code, msg string) (int, string) {
 	switch code {
 	case "subscription_sharing_usage_limit_exceeded":
+		notePlanState("limit", msg)
 		return 429, "ChatGPT 订阅额度用完了，等额度恢复（用量见 https://chatgpt.com/settings/usage）"
 	case "subscription_sharing_user_not_eligible":
+		notePlanState("ineligible", msg)
 		return 403, "这个 ChatGPT 账号不能把订阅额度用在第三方客户端（" + msg + "）"
 	case "subscription_sharing_invalid_user":
+		notePlanState("auth", msg)
 		return 401, "ChatGPT 凭据不被接受，重新 claude-bridge login（" + msg + "）"
 	case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable":
 		return 503, "ChatGPT 订阅通道暂时不可用，稍后重试（" + msg + "）"
@@ -733,6 +736,8 @@ func handleChatGPTMessages(w http.ResponseWriter, r *http.Request) {
 		writeAErr(w, st, m)
 		return
 	}
+	// 上游收下了这个请求 = 订阅可用。流里后面再撞限额的话 explainUpstream 会改写成 limit
+	notePlanState("ok", "")
 
 	if ar.Stream {
 		fl, _ := w.(http.Flusher)

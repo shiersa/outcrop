@@ -332,6 +332,12 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
   一律按 20 万算）。
 - **bridge 自动起**：经 bridge 的入口启动时没在跑就在后台拉起。同一来源的
   入口共用一个端口，不同来源各分一个。
+- **ChatGPT 用量**：OpenAI 不给第三方客户端剩余额度（响应头、响应体、接口都没有），
+  状态栏那一格只显示「ChatGPT 订阅」，不显示金额（Claude Code 报的 `$` 是按它自己的
+  价目估的，和 OpenAI 计费无关）。bridge 遇到额度用完 / 账号不能用订阅 / 凭据失效时
+  那一格变红，下一次请求成功自动恢复。剩多少去 https://chatgpt.com/settings/usage 看。
+  个人 Plus / Pro 用完就停，不会自动转成付费；Business 在管理员允许时可能接着花
+  工作区 credits。
 - **两份 ChatGPT 凭据**（个人 / 公司工作区）：给第二个入口 `--auth-file`，
   它会分到自己的端口。启动时核对端口上的 bridge 用的是不是这份凭据，免得
   花错额度。

@@ -161,6 +161,8 @@ _outcrop_launch() {
       if [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="账号模型表"; fi
       envs+=(ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_AUTH_TOKEN=chatgpt ANTHROPIC_API_KEY=
              API_TIMEOUT_MS=3000000)   # 占位值，bridge 不看；AUTH_TOKEN 不会触发 key 确认框
+      # 告诉状态栏这是 ChatGPT 订阅：地址是 127.0.0.1，不说的话会被当成本地模型
+      [ -n "$provider" ] || provider=chatgpt
       ;;
 
     local)
