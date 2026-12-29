@@ -161,8 +161,10 @@ func TestClientNotesBeforeLastHumanMessage(t *testing.T) {
 		t.Fatal("--no-client-notes 时不该插说明")
 	}
 
-	// 说明只讲 Claude Code 的通用机制，不能混进具体规则的答案
-	for _, w := range []string{"absolute", "full path", "绝对路径", "完整路径"} {
+	// 说明只讲 Claude Code 的通用机制（哪些写法在终端里点得开），不能混进具体
+	// 规则的答案（比如「交付时给完整路径」）。"absolute" 不在这里：「链接目标是
+	// 绝对路径才点得开」是 Claude Code 界面本身的规律（2026-12 在 2.1.358 实测）
+	for _, w := range []string{"full path", "deliver", "绝对路径", "完整路径"} {
 		if strings.Contains(clientNotes, w) {
 			t.Fatalf("clientNotes 不该提 %q", w)
 		}

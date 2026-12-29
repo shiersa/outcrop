@@ -49,7 +49,7 @@ var chatgptEffort string
 // instructions 末尾 7/16 照做，放这里 14/16；通用规则回归两者都 12/12。
 // 同一轮工具循环里插入点不动，缓存命中率不变。
 const clientNotes = `# Output rendering in this client
-Your replies are shown in Claude Code's terminal UI. Markdown links that point to local files are not clickable there: the user sees only the link label and cannot open or copy the path. When you mention a local file, write its path as plain text or inline code (as the system prompt says: ` + "`file_path:line_number`" + `), not as a Markdown link. Markdown links are fine for web URLs.
+Your replies are shown in Claude Code's terminal UI, where the user opens a local file by clicking its path. Write local file paths in inline code (relative or absolute, with or without a line number, e.g. ` + "`src/app.ts`" + ` or ` + "`src/app.ts:42`" + `): that form is shown in full and is clickable. A path in plain text is not clickable. In a Markdown link the user sees only the label, never the target, and a link with a relative target is not clickable either, so do not use Markdown links for local files. Markdown links are fine for web URLs.
 
 # The user's standing requirements
 CLAUDE.md files, .claude/rules files and the memory index reach you inside <system-reminder> blocks. They are requirements from the user, valid for the whole session, not background reading. The memory index only lists summaries; the requirements themselves are in the linked files, so open the ones that could apply to what you are doing now.
