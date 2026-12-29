@@ -23,6 +23,8 @@ const roleReq = `{
 }`
 
 func TestResponsesSystemMessageBecomesDeveloper(t *testing.T) {
+	defer func(v bool) { chatgptClientNotes = v }(chatgptClientNotes)
+	chatgptClientNotes = false
 	var ar aReq
 	if err := json.Unmarshal([]byte(roleReq), &ar); err != nil {
 		t.Fatal(err)
@@ -112,5 +114,22 @@ func TestChatSystemMessageMergedIntoLeadingSystem(t *testing.T) {
 	_ = json.Unmarshal(b, &out)
 	if len(out.Messages) != 1 || out.Messages[0].Role != "user" {
 		t.Fatalf("got %s", b)
+	}
+}
+
+func TestClientNotesAppended(t *testing.T) {
+	var ar aReq
+	if err := json.Unmarshal([]byte(roleReq), &ar); err != nil {
+		t.Fatal(err)
+	}
+	ins, _ := convertToResponses(&ar)["instructions"].(string)
+	if !strings.HasPrefix(ins, "You are an agent.\n\n") || !strings.HasSuffix(ins, clientNotes) {
+		t.Fatalf("instructions = %q", ins)
+	}
+	// 说明只讲 Claude Code 的通用机制，不能混进具体规则的答案
+	for _, w := range []string{"absolute", "full path", "绝对路径", "完整路径"} {
+		if strings.Contains(clientNotes, w) {
+			t.Fatalf("clientNotes 不该提 %q", w)
+		}
 	}
 }

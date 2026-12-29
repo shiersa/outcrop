@@ -339,6 +339,11 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
   那一格变红，下一次请求成功自动恢复。剩多少去 https://chatgpt.com/settings/usage 看。
   个人 Plus / Pro 用完就停，不会自动转成付费；Business 在管理员允许时可能接着花
   工作区 credits。
+- **GPT 和 Claude 的习惯差异**：bridge 在发给 ChatGPT 的指令末尾追加两段说明，
+  只讲 Claude Code 本身的机制：终端里指向本地文件的 Markdown 链接点不开，提到文件要
+  写出路径；`CLAUDE.md`、rules、记忆是用户的长期要求，记忆目录只是索引、要打开正文，
+  回复前对照检查。实测 GPT 不加这两段时，长会话里读到了记忆正文中的要求也常不照做，
+  且几乎总把文件写成点不开的链接。不想要就给 bridge 加 `--no-client-notes`。
 - **两份 ChatGPT 凭据**（个人 / 公司工作区）：给第二个入口 `--auth-file`，
   它会分到自己的端口。启动时核对端口上的 bridge 用的是不是这份凭据，免得
   花错额度。

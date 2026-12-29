@@ -7,6 +7,8 @@ import (
 )
 
 func TestConvertToResponses(t *testing.T) {
+	defer func(v bool) { chatgptClientNotes = v }(chatgptClientNotes)
+	chatgptClientNotes = false
 	raw := `{
 	  "model": "gpt-6.3-astra", "max_tokens": 1000, "temperature": 0.5,
 	  "system": [{"type":"text","text":"sys A"},{"type":"text","text":"sys B"}],

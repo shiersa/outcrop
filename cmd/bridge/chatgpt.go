@@ -39,6 +39,20 @@ var chatgptEffort string
 // 请求翻译
 // ---------------------------------------------------------------------------
 
+// clientNotes 追加在 instructions 末尾，补上 GPT 和 Claude 在 Claude Code 里
+// 的两处习惯差异（2026-12 的复现实验：长会话里记忆正文中的要求，GPT 读到了
+// 却常不照做，且习惯把本地文件写成终端里点不开的 Markdown 链接）。只讲
+// Claude Code 本身的机制，不涉及任何项目的具体规则。--no-client-notes 关掉。
+const clientNotes = `# Output rendering in this client
+Your replies are shown in Claude Code's terminal UI. Markdown links that point to local files are not clickable there: the user sees only the link label and cannot open or copy the path. When you mention a local file, write its path as plain text or inline code (as the system prompt says: ` + "`file_path:line_number`" + `), not as a Markdown link. Markdown links are fine for web URLs.
+
+# The user's standing requirements
+CLAUDE.md files, .claude/rules files and the memory index reach you inside <system-reminder> blocks. They are requirements from the user, valid for the whole session, not background reading. The memory index only lists summaries; the requirements themselves are in the linked files, so open the ones that could apply to what you are doing now.
+Before your final reply, go back over the requirements you have seen in this session, including those in files you opened during this task, and check that the reply itself follows them, not only the files or changes you produced.`
+
+// chatgptClientNotes：是否追加 clientNotes（--no-client-notes 关掉）
+var chatgptClientNotes = true
+
 func dataURI(src *aImgSource) string {
 	return "data:" + src.MediaType + ";base64," + src.Data
 }
@@ -165,7 +179,11 @@ func convertToResponses(ar *aReq) map[string]interface{} {
 		"include": []string{"reasoning.encrypted_content"},
 	}
 
-	if sys := systemTexts(ar.System); len(sys) > 0 {
+	sys := systemTexts(ar.System)
+	if len(sys) > 0 && chatgptClientNotes {
+		sys = append(sys, clientNotes)
+	}
+	if len(sys) > 0 {
 		out["instructions"] = strings.Join(sys, "\n\n")
 	}
 
