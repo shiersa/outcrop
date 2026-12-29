@@ -176,6 +176,7 @@ TITLE_STORE=120
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TS="$(date +%Y%m%d-%H%M%S)"
+BRIDGE_CHANGED=0
 SL_DIR="${HOME}/.config/claude-statusline"
 HOOK_DIR="${HOME}/.config/claude-tmux"
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/claude-tmux"
@@ -234,6 +235,79 @@ save_options() {
     } > "${OPTS_FILE}"
 }
 
+# 正在跑的 claude-bridge 换成刚装的新版：换了程序文件，旧进程不重启就一直是旧版。
+# 只动从 ${SL_DIR}/claude-bridge 起的进程；版本一样且这次没换文件就不动。
+# 端口上有请求在进行就等，最多 30 秒，等不到就不动、提示手动。重启用原来的参数、
+# 凭据和端口，几十毫秒就回来，开着但空闲的 cc-gpt 会话下一条消息照常。
+# $1=这次是否换了程序文件（1/0）
+restart_bridges() {
+    [ "${DRY_RUN}" -eq 1 ] && return 0
+    local changed="$1" bin="${SL_DIR}/claude-bridge"
+    [ -x "${bin}" ] && command -v pgrep >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 || return 0
+    local newv pid args rest port health oldv auth n i told=0
+    newv="$("${bin}" --version 2>/dev/null | awk '{print $2}')"
+    for pid in $(pgrep -f "^${bin} "); do
+        args="$(ps -o args= -p "${pid}" 2>/dev/null)" || continue
+        rest="${args#"${bin}" }"
+        [ "${rest}" != "${args}" ] || continue
+        port="$(printf '%s\n' "${rest}" | sed -n 's/.*--port[ =]\([0-9][0-9]*\).*/\1/p')"
+        [ -n "${port}" ] || continue
+        health="$(curl -sf -m 2 "http://127.0.0.1:${port}/health" 2>/dev/null)"
+        oldv="$(printf '%s' "${health}" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
+        auth="$(printf '%s' "${health}" | sed -n 's/.*"auth_file":"\([^"]*\)".*/\1/p')"
+        [ "${changed}" -eq 0 ] && [ -n "${oldv}" ] && [ "${oldv}" = "${newv}" ] && continue
+        if [ "${told}" -eq 0 ]; then
+            told=1
+            echo
+            echo "↻  有 claude-bridge 正在运行（cc-gpt 这类入口在用），重启一下才会换成新版："
+            echo "   · 开着但空闲的会话不受影响，下一条消息照常发"
+            echo "   · 正在出结果的会先等它结束（最多 30 秒），等不到就不动它"
+        fi
+        n=""
+        for i in $(seq 1 30); do
+            if command -v lsof >/dev/null 2>&1; then
+                n="$(lsof -nP -a -p "${pid}" -iTCP -sTCP:ESTABLISHED 2>/dev/null | grep -c ":${port}->")"
+            elif command -v ss >/dev/null 2>&1; then
+                n="$(ss -Htn state established "( sport = :${port} )" 2>/dev/null | wc -l | tr -d ' ')"
+            fi
+            [ "${n}" = "0" ] && break
+            [ -z "${n}" ] && break
+            [ "${i}" -eq 1 ] && echo "   ${port} 端口上的 bridge 正在处理请求，等它空下来（最多 30 秒）..."
+            sleep 1
+        done
+        if [ "${n}" != "0" ]; then
+            echo "⚠️  ${port} 端口上的 bridge 还是旧版（$([ -z "${n}" ] && echo "查不了连接，没敢重启" || echo "一直有请求在进行")）"
+            echo "   等用它的会话都结束后：pkill -f claude-bridge；下次启动入口会自动用新版"
+            continue
+        fi
+        kill "${pid}" 2>/dev/null
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            kill -0 "${pid}" 2>/dev/null || break
+            sleep 0.1
+        done
+        # shellcheck disable=SC2086 # 原样拆回参数：都是开关、端口、名字，不含空格
+        if [ -n "${auth}" ]; then
+            ( OUTCROP_CHATGPT_AUTH="${auth}" nohup "${bin}" ${rest} >>"${SL_DIR}/cache/bridge-${port}.log" 2>&1 & )
+        else
+            ( nohup "${bin}" ${rest} >>"${SL_DIR}/cache/bridge-${port}.log" 2>&1 & )
+        fi
+        health=""
+        for i in $(seq 1 50); do
+            sleep 0.1
+            health="$(curl -sf -m 1 "http://127.0.0.1:${port}/health" 2>/dev/null)" && break
+        done
+        if [ -n "${health}" ]; then
+            if [ "${oldv}" = "${newv}" ]; then
+                echo "✓ ${port} 端口上的 bridge 已用新文件重启（${newv}）"
+            else
+                echo "✓ ${port} 端口上的 bridge 已换成新版（${oldv:-旧版} → ${newv}）"
+            fi
+        else
+            echo "⚠️  ${port} 端口上的 bridge 没重新起来 —— 下次启动入口会自动拉起，日志 ${SL_DIR}/cache/bridge-${port}.log"
+        fi
+    done
+}
+
 # ---------------------------------------------------------------------------
 # --profiles-only：只要 cc-xxx 入口的机器（不用 tmux、不要状态栏）。
 # 装两样东西就够：入口管理脚本，和 chatgpt / opencode-go-openai 类入口要的 claude-bridge。
@@ -269,7 +343,9 @@ if [ "${PROFILES_ONLY}" -eq 1 ]; then
         chmod 0755 "${BRIDGE}"
         xattr -dr com.apple.quarantine "${BRIDGE}" 2>/dev/null || true
         echo "✓ ${BRIDGE}"
+        BRIDGE_CHANGED=1
     fi
+    restart_bridges "${BRIDGE_CHANGED}"
 
     for rel in scripts/profile.sh scripts/profile-lib.sh scripts/update.sh; do
         [ -f "${ROOT}/${rel}" ] || continue
@@ -341,7 +417,9 @@ if [ "${PREBUILT}" -eq 1 ]; then
             echo "-  ${BIN} 已是最新（未改动，不产生备份）"
         else
             [ -f "${BIN}" ] && cp "${BIN}" "${BIN}.bak-${TS}"
-            cp "${ROOT}/claude-statusline" "${BIN}"
+            # 先拷成新文件再 mv 换掉：cp 直接覆盖会沿用旧文件的 inode，macOS 按旧
+            # 签名缓存校验，跑过的旧二进制被这样覆盖后，新的一启动就被杀（退出码 137）
+            cp "${ROOT}/claude-statusline" "${BIN}.new-${TS}" && mv "${BIN}.new-${TS}" "${BIN}"
             chmod 0755 "${BIN}"
             # 没有代码签名，从网络传过去的二进制会被 macOS 隔离，
             # 运行时报"无法验证开发者"——cp 之后去掉隔离属性。
@@ -386,10 +464,12 @@ if [ "${PREBUILT}" -eq 1 ]; then
             echo "-  ${BRIDGE} 已是最新（未改动，不产生备份）"
         else
             [ -f "${BRIDGE}" ] && cp "${BRIDGE}" "${BRIDGE}.bak-${TS}"
-            cp "${ROOT}/claude-bridge" "${BRIDGE}"
+            # 先拷再 mv，原因同上面的 claude-statusline
+            cp "${ROOT}/claude-bridge" "${BRIDGE}.new-${TS}" && mv "${BRIDGE}.new-${TS}" "${BRIDGE}"
             chmod 0755 "${BRIDGE}"
             xattr -dr com.apple.quarantine "${BRIDGE}" 2>/dev/null || true
             echo "✓ ${BRIDGE} （$(ls -lh "${BRIDGE}" | awk '{print $5}')，预编译）"
+            BRIDGE_CHANGED=1
         fi
     else
         echo "   [dry-run] cp 预编译二进制 -> ${BRIDGE}"
@@ -405,6 +485,7 @@ elif [ "${DRY_RUN}" -eq 0 ]; then
             mv "${NEWB}" "${BRIDGE}"
             chmod 0755 "${BRIDGE}"
             echo "✓ ${BRIDGE} （$(ls -lh "${BRIDGE}" | awk '{print $5}')）"
+            BRIDGE_CHANGED=1
         fi
     else
         rm -f "${NEWB}"
@@ -413,6 +494,7 @@ elif [ "${DRY_RUN}" -eq 0 ]; then
 else
     echo "   [dry-run] go build ./cmd/bridge"
 fi
+restart_bridges "${BRIDGE_CHANGED}"
 echo
 
 echo "===== 3. 部署 hook ====="

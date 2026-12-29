@@ -201,7 +201,7 @@ _outcrop_launch() {
         grep -qF "\"auth_file\":\"$a\"" <<<"$health" \
           || { echo "✗ $port 端口上的 bridge 用的不是这个入口的凭据（要 ${a}）：$health"; return 1; }
       elif [ -n "$authfile" ]; then
-        echo "✗ $port 端口上的 bridge 是旧版，确认不了凭据文件 —— 重跑 install.sh，再结束旧进程（pkill -f claude-bridge）"; return 1
+        echo "✗ $port 端口上的 bridge 是旧版，确认不了凭据文件 —— 运行 outcrop-update（会顺带重启 bridge），或等会话都结束后 pkill -f claude-bridge"; return 1
       fi
       grep -q '"logged_in":true' <<<"$health" \
         || { echo "✗ 还没登录 ChatGPT —— 先跑：outcrop-profile login $name"; return 1; }
