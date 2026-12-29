@@ -42,7 +42,7 @@ var (
 	port     = flag.Int("port", 8399, "本地监听端口（chatgpt 模式默认 8398）")
 	effort   = flag.String("effort", "", "chatgpt 模式的默认推理强度 low/medium/high/xhigh/max，空 = 模型默认")
 	showVer  = flag.Bool("version", false, "打印版本")
-	noNotes  = flag.Bool("no-client-notes", false, "chatgpt 模式不在 instructions 末尾追加 outcrop 的客户端说明")
+	noNotes  = flag.Bool("no-client-notes", false, "chatgpt 模式不插入 outcrop 的客户端说明（Claude Code 和 GPT 的习惯差异）")
 )
 
 const usage = `用法:

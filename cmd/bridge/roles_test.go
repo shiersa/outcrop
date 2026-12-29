@@ -117,15 +117,50 @@ func TestChatSystemMessageMergedIntoLeadingSystem(t *testing.T) {
 	}
 }
 
-func TestClientNotesAppended(t *testing.T) {
+func TestClientNotesBeforeLastHumanMessage(t *testing.T) {
+	// 工具循环中：最后一条 user 只有 tool_result，说明要插在它前面那条人说的话前
+	raw := `{"model":"m","system":[{"type":"text","text":"You are an agent."}],"messages":[
+	{"role":"user","content":"first"},
+	{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"Read","input":{}}]},
+	{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"x"},{"type":"text","text":"<system-reminder>r</system-reminder>"}]},
+	{"role":"assistant","content":"ok"},
+	{"role":"user","content":"second"},
+	{"role":"assistant","content":[{"type":"tool_use","id":"b","name":"Read","input":{}}]},
+	{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"y"}]}]}`
 	var ar aReq
-	if err := json.Unmarshal([]byte(roleReq), &ar); err != nil {
+	if err := json.Unmarshal([]byte(raw), &ar); err != nil {
 		t.Fatal(err)
 	}
-	ins, _ := convertToResponses(&ar)["instructions"].(string)
-	if !strings.HasPrefix(ins, "You are an agent.\n\n") || !strings.HasSuffix(ins, clientNotes) {
-		t.Fatalf("instructions = %q", ins)
+	out := convertToResponses(&ar)
+	if ins, _ := out["instructions"].(string); ins != "You are an agent." {
+		t.Fatalf("instructions 不该带说明：%q", ins)
 	}
+	var kinds []string
+	for _, it := range out["input"].([]interface{}) {
+		m := it.(map[string]interface{})
+		k, _ := m["role"].(string)
+		if k == "" {
+			k, _ = m["type"].(string)
+		}
+		if k == "developer" {
+			c := m["content"].([]map[string]interface{})
+			if c[0]["text"] != clientNotes {
+				t.Fatalf("developer 内容不对")
+			}
+		}
+		kinds = append(kinds, k)
+	}
+	want := "user function_call function_call_output user assistant developer user function_call function_call_output"
+	if got := strings.Join(kinds, " "); got != want {
+		t.Fatalf("顺序\n got %s\nwant %s", got, want)
+	}
+
+	chatgptClientNotes = false
+	defer func() { chatgptClientNotes = true }()
+	if strings.Contains(fmtJSON(convertToResponses(&ar)), "developer") {
+		t.Fatal("--no-client-notes 时不该插说明")
+	}
+
 	// 说明只讲 Claude Code 的通用机制，不能混进具体规则的答案
 	for _, w := range []string{"absolute", "full path", "绝对路径", "完整路径"} {
 		if strings.Contains(clientNotes, w) {
@@ -133,3 +168,5 @@ func TestClientNotesAppended(t *testing.T) {
 		}
 	}
 }
+
+func fmtJSON(v interface{}) string { b, _ := json.Marshal(v); return string(b) }

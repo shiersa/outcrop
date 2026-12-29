@@ -39,10 +39,15 @@ var chatgptEffort string
 // 请求翻译
 // ---------------------------------------------------------------------------
 
-// clientNotes 追加在 instructions 末尾，补上 GPT 和 Claude 在 Claude Code 里
-// 的两处习惯差异（2026-12 的复现实验：长会话里记忆正文中的要求，GPT 读到了
-// 却常不照做，且习惯把本地文件写成终端里点不开的 Markdown 链接）。只讲
-// Claude Code 本身的机制，不涉及任何项目的具体规则。--no-client-notes 关掉。
+// clientNotes 补上 GPT 和 Claude 在 Claude Code 里的两处习惯差异（2026-12 的
+// 复现实验：长会话里记忆正文中的要求，GPT 读到了却常不照做，且习惯把本地
+// 文件写成终端里点不开的 Markdown 链接）。只讲 Claude Code 本身的机制，不涉及
+// 任何项目的具体规则。--no-client-notes 关掉。
+//
+// 放的位置：一条 developer 消息，插在最后一条用户发的消息（不含 tool_result
+// 的那条）前面，而不是 instructions 里。实测 15 万 token 的长会话里，放
+// instructions 末尾 7/16 照做，放这里 14/16；通用规则回归两者都 12/12。
+// 同一轮工具循环里插入点不动，缓存命中率不变。
 const clientNotes = `# Output rendering in this client
 Your replies are shown in Claude Code's terminal UI. Markdown links that point to local files are not clickable there: the user sees only the link label and cannot open or copy the path. When you mention a local file, write its path as plain text or inline code (as the system prompt says: ` + "`file_path:line_number`" + `), not as a Markdown link. Markdown links are fine for web URLs.
 
@@ -102,6 +107,7 @@ func toolOutput(b aBlock) interface{} {
 
 func convertToResponses(ar *aReq) map[string]interface{} {
 	var input []interface{}
+	lastHuman := -1 // 最后一条用户发的消息在 input 里的下标
 
 	for _, m := range ar.Messages {
 		blocks := blocksOf(m.Content)
@@ -157,6 +163,12 @@ func convertToResponses(ar *aReq) map[string]interface{} {
 		}
 		// user：tool_result 变成 function_call_output 项，其余组成一条 user 消息
 		var rest []aBlock
+		human := true
+		for _, b := range blocks {
+			if b.Type == "tool_result" {
+				human = false
+			}
+		}
 		for _, b := range blocks {
 			if b.Type == "tool_result" {
 				input = append(input, map[string]interface{}{
@@ -167,6 +179,9 @@ func convertToResponses(ar *aReq) map[string]interface{} {
 			}
 		}
 		if c := userContent(rest); len(c) > 0 {
+			if human {
+				lastHuman = len(input)
+			}
 			input = append(input, map[string]interface{}{"role": "user", "content": c})
 		}
 	}
@@ -179,10 +194,13 @@ func convertToResponses(ar *aReq) map[string]interface{} {
 		"include": []string{"reasoning.encrypted_content"},
 	}
 
-	sys := systemTexts(ar.System)
-	if len(sys) > 0 && chatgptClientNotes {
-		sys = append(sys, clientNotes)
+	if chatgptClientNotes && lastHuman >= 0 {
+		dev := map[string]interface{}{"role": "developer", "content": []map[string]interface{}{{"type": "input_text", "text": clientNotes}}}
+		input = append(input[:lastHuman], append([]interface{}{dev}, input[lastHuman:]...)...)
+		out["input"] = input
 	}
+
+	sys := systemTexts(ar.System)
 	if len(sys) > 0 {
 		out["instructions"] = strings.Join(sys, "\n\n")
 	}
