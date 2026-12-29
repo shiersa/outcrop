@@ -214,6 +214,21 @@ type oUsage struct {
 // ---------------------------------------------------------------------------
 
 // blocksOf 把 Anthropic 的 content 统一成块列表：string 等价于单个 text 块
+// systemTexts 取顶层 system 的文本块。Claude Code 放在最前面的
+// x-anthropic-billing-header 是给 Anthropic 计费用的元数据，不是指令，跳过。
+func systemTexts(raw json.RawMessage) []string {
+	var out []string
+	if len(raw) == 0 {
+		return out
+	}
+	for _, b := range blocksOf(raw) {
+		if b.Type == "text" && b.Text != "" && !strings.HasPrefix(b.Text, "x-anthropic-billing-header:") {
+			out = append(out, b.Text)
+		}
+	}
+	return out
+}
+
 func blocksOf(raw json.RawMessage) []aBlock {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -254,21 +269,26 @@ func convertRequest(ar *aReq) map[string]interface{} {
 
 	// system：顶层字段 -> 首条 system 消息。块数组时取 text 拼接
 	// （cache_control 这类标注顺带就丢了 —— 上游本来也不认）。
-	if len(ar.System) > 0 {
-		var parts []string
-		for _, b := range blocksOf(ar.System) {
-			if b.Type == "text" {
-				parts = append(parts, b.Text)
-			}
-		}
-		if s := strings.Join(parts, "\n"); s != "" {
-			msgs = append(msgs, oMsg{Role: "system", Content: s})
-		}
+	sys := systemTexts(ar.System)
+	if len(sys) > 0 {
+		msgs = append(msgs, oMsg{Role: "system", Content: ""})
 	}
 
 	for _, m := range ar.Messages {
 		blocks := blocksOf(m.Content)
 		switch m.Role {
+		case "system":
+			// 对话中途的 system 消息（Claude Code 的环境信息、agent / skill 列表）。
+			// 很多兼容端点的模板只认开头一条 system（llama.cpp 的不少模板中途见到
+			// 会直接报错），所以并进开头那条，角色不变、只是位置前移。
+			for _, b := range blocks {
+				if b.Type == "text" && b.Text != "" {
+					sys = append(sys, b.Text)
+				}
+			}
+			if len(msgs) == 0 || msgs[0].Role != "system" {
+				msgs = append([]oMsg{{Role: "system"}}, msgs...)
+			}
 		case "assistant":
 			var texts []string
 			var calls []oToolCall
@@ -346,6 +366,14 @@ func convertRequest(ar *aReq) map[string]interface{} {
 				}
 				msgs = append(msgs, oMsg{Role: "user", Content: arr})
 			}
+		}
+	}
+
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		if len(sys) == 0 {
+			msgs = msgs[1:]
+		} else {
+			msgs[0].Content = strings.Join(sys, "\n")
 		}
 	}
 

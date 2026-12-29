@@ -91,6 +91,15 @@ func convertToResponses(ar *aReq) map[string]interface{} {
 
 	for _, m := range ar.Messages {
 		blocks := blocksOf(m.Content)
+		if m.Role == "system" {
+			// Claude Code 把环境信息、agent / skill 列表这类它自己生成的内容放在
+			// 对话中途的 system 消息里。Responses 里对应的是 developer 消息，
+			// 原位放置；当成 user 消息转过去，模型会把它们当成用户说的话。
+			if c := userContent(blocks); len(c) > 0 {
+				input = append(input, map[string]interface{}{"role": "developer", "content": c})
+			}
+			continue
+		}
 		if m.Role == "assistant" {
 			// 按块顺序输出：连续文本攒成一条 assistant 消息，遇到 reasoning /
 			// function_call 先把攒的文本冲掉，保持模型看到的先后关系
@@ -156,13 +165,7 @@ func convertToResponses(ar *aReq) map[string]interface{} {
 		"include": []string{"reasoning.encrypted_content"},
 	}
 
-	var sys []string
-	for _, b := range blocksOf(ar.System) {
-		if b.Type == "text" && b.Text != "" {
-			sys = append(sys, b.Text)
-		}
-	}
-	if len(sys) > 0 {
+	if sys := systemTexts(ar.System); len(sys) > 0 {
 		out["instructions"] = strings.Join(sys, "\n\n")
 	}
 
