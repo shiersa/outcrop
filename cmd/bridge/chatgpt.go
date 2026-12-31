@@ -874,6 +874,9 @@ func handleChatGPTModels(w http.ResponseWriter, r *http.Request) {
 			DisplayName   string `json:"display_name"`
 			Visibility    string `json:"visibility"`
 			ContextWindow int    `json:"context_window"`
+			// 账号上能开到的最大窗口（默认窗口是 context_window）。2026-12 实测
+			// gpt-6.3-astra 默认 272k、最大 872k，83 万 token 的请求照常返回
+			MaxContextWindow int `json:"max_context_window"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(raw, &ml); err != nil {
@@ -885,10 +888,14 @@ func handleChatGPTModels(w http.ResponseWriter, r *http.Request) {
 		if m.Visibility != "list" || m.Slug == "" {
 			continue
 		}
-		data = append(data, map[string]interface{}{
+		e := map[string]interface{}{
 			"type": "model", "id": m.Slug, "display_name": m.DisplayName,
 			"created_at": "1970-01-01T00:00:00Z", "context_length": m.ContextWindow,
-		})
+		}
+		if m.MaxContextWindow > m.ContextWindow {
+			e["max_context_length"] = m.MaxContextWindow
+		}
+		data = append(data, e)
 	}
 	out := map[string]interface{}{"data": data, "has_more": false}
 	if len(data) > 0 {

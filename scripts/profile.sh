@@ -42,7 +42,8 @@
 #   --auth-file 路径    chatgpt 类型的凭据文件。个人和公司工作区要各用一份，默认
 #                       ~/.config/claude-statusline/chatgpt-auth.json
 #   --effort 档位       chatgpt 类型的推理强度（low / medium / high / xhigh）
-#   --context N         上下文窗口。chatgpt / local 默认从 /v1/models 取
+#   --context N|max     上下文窗口。chatgpt / local 默认从 /v1/models 取默认窗口；
+#                       max = 取模型表里的最大窗口（ChatGPT 的 Astra 默认 272k、最大 872k）
 #   --skip-permissions  启动时带 --dangerously-skip-permissions
 #   --force             同名入口已存在时覆盖
 #
@@ -297,7 +298,9 @@ cmd_add() {
   [ -z "$keyenv" ] || valid_env "$keyenv" || die "环境变量名不对：$keyenv"
   [ -z "$provider" ] || valid_name "$provider" || die "provider 名字不对：$provider"
   [ -z "$port" ] || valid_num "$port" || die "端口要是数字：$port"
-  [ -z "$ctx" ] || valid_num "$ctx" || die "--context 要是数字：$ctx"
+  [ -z "$ctx" ] || [ "$ctx" = "max" ] || valid_num "$ctx" || die "--context 要是数字或 max：$ctx"
+  [ "$ctx" != "max" ] || [ "$type" = "chatgpt" ] || [ "$type" = "local" ] \
+    || die "--context max 要读模型表，只对 chatgpt / local 类型有用；其他类型写具体数字"
   case "$auth" in ""|token|api-key) ;; *) die "--auth 只能是 token 或 api-key" ;; esac
   case "$effort" in ""|minimal|low|medium|high|xhigh) ;; *) die "--effort 只能是 minimal / low / medium / high / xhigh" ;; esac
   [ -z "$effort" ] || [ "$type" = "chatgpt" ] || die "--effort 只对 chatgpt 类型有用"

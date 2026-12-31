@@ -17,6 +17,15 @@ _outcrop_ctx_of() {
   tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | grep -o '"context_length":[0-9]*' | head -1 | cut -d: -f2
 }
 
+# 最大窗口：bridge 给的 max_context_length（比默认窗口大时才有），没有就退回 context_length
+_outcrop_maxctx_of() {
+  local l c
+  l="$(tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | head -1)"
+  c="$(grep -o '"max_context_length":[0-9]*' <<<"$l" | head -1 | cut -d: -f2)"
+  [ -n "$c" ] || c="$(grep -o '"context_length":[0-9]*' <<<"$l" | head -1 | cut -d: -f2)"
+  printf '%s' "$c"
+}
+
 _outcrop_name_of() { # 模型表里的 display_name（opencode 叫 name），没有就用 id
   local n l
   l="$(tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | head -1)"
@@ -63,10 +72,14 @@ _outcrop_resolve_latest() {
   return 0
 }
 
-_outcrop_desc_of() { # $1=模型表 $2=id $3=说明 → "说明 · 272k"（模型表里有窗口大小才带）
-  local c
+# $1=模型表 $2=id $3=说明 → "说明 · 272k"，有更大的最大窗口时 "说明 · 272k（最大 872k）"
+_outcrop_desc_of() {
+  local c m
   c="$(_outcrop_ctx_of "$1" "$2")"
-  if [ -n "$c" ]; then printf '%s · %sk' "$3" "$((c / 1000))"; else printf '%s' "$3"; fi
+  m="$(_outcrop_maxctx_of "$1" "$2")"
+  if [ -z "$c" ]; then printf '%s' "$3"
+  elif [ -n "$m" ] && [ "$m" -gt "$c" ]; then printf '%s · %sk（最大 %sk）' "$3" "$((c / 1000))" "$((m / 1000))"
+  else printf '%s · %sk' "$3" "$((c / 1000))"; fi
 }
 
 _outcrop_ids_of() {
@@ -106,7 +119,7 @@ _outcrop_launch() {
   local name="" type="" label="" dir="" model="" small="" base="" keyenv="" auth="token"
   local provider="" upstream="" port="" authfile="" effort="" ctx="" skip="0"
   local k v a prev="" want key="" health models hp re envs ctxsrc="" kt=""
-  local menu="" rest p1="" p2="" p3="" np=0 c
+  local menu="" rest p1="" p2="" p3="" np=0 c ctxmax=0
 
   while [ $# -gt 0 ]; do
     [ "$1" = "--" ] && { shift; break; }
@@ -122,6 +135,8 @@ _outcrop_launch() {
   done
 
   command -v claude >/dev/null 2>&1 || { echo "✗ 找不到 claude 命令 —— 先装 Claude Code"; return 1; }
+  # --context max：等拿到模型表再按最大窗口算
+  [ "$ctx" = "max" ] && { ctxmax=1; ctx=""; }
 
   # 局域网入口：第一个参数是 IP（可带 -- 前缀和端口）就换掉 base 里的主机，剩下的照常透传
   if [ "$type" = "local" ]; then
@@ -210,7 +225,11 @@ _outcrop_launch() {
       _outcrop_resolve_latest || return 1
       grep -q "\"id\":\"$want\"" <<<"$models" \
         || { echo "✗ 账号模型表里没有 $want —— 现有：$(_outcrop_ids_of "$models")"; return 1; }
-      if [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="账号模型表"; fi
+      if [ "$ctxmax" = 1 ]; then
+        ctx="$(_outcrop_maxctx_of "$models" "$want")"; ctxsrc="账号模型表的最大窗口"
+        grep -q '"max_context_length"' <<<"$models" \
+          || ctxsrc="账号模型表的默认窗口；bridge 是旧版，没给最大窗口，运行 outcrop-update 换新版"
+      elif [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="账号模型表"; fi
       envs+=(ANTHROPIC_BASE_URL="http://127.0.0.1:$port" ANTHROPIC_AUTH_TOKEN=chatgpt ANTHROPIC_API_KEY=
              API_TIMEOUT_MS=3000000)   # 占位值，bridge 不看；AUTH_TOKEN 不会触发 key 确认框
       # 告诉状态栏这是 ChatGPT 订阅：地址是 127.0.0.1，不说的话会被当成本地模型
@@ -225,7 +244,8 @@ _outcrop_launch() {
         grep -q "\"id\":\"$a\"" <<<"$models" \
           || { echo "✗ $base 上没有模型 $a —— 现有：$(_outcrop_ids_of "$models")"; return 1; }
       done
-      if [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="/v1/models"; fi
+      if [ "$ctxmax" = 1 ]; then ctx="$(_outcrop_maxctx_of "$models" "$want")"; ctxsrc="/v1/models 的最大窗口"
+      elif [ -z "$ctx" ]; then ctx="$(_outcrop_ctx_of "$models" "$want")"; ctxsrc="/v1/models"; fi
       # 本地模型长 prompt 的 prefill 可能超过默认 10 分钟；流式空闲超时也关掉
       envs+=(ANTHROPIC_BASE_URL="$base" ANTHROPIC_AUTH_TOKEN="${key:-local}" ANTHROPIC_API_KEY=
              API_TIMEOUT_MS=1800000 API_FORCE_IDLE_TIMEOUT=0)
@@ -276,8 +296,11 @@ _outcrop_launch() {
     if [ "$ctxsrc" != "" ] && [ -n "$ctx" ] && [ "$ctxsrc" != "入口配置" ]; then
       for a in "$p1" "$p2" "$p3"; do
         [ -n "$a" ] || continue
-        c="$(_outcrop_ctx_of "$models" "$a")"
-        if [ -n "$c" ] && [ "$c" -lt "$ctx" ]; then ctx="$c"; ctxsrc="菜单里各模型的最小值"; fi
+        if [ "$ctxmax" = 1 ]; then c="$(_outcrop_maxctx_of "$models" "$a")"; else c="$(_outcrop_ctx_of "$models" "$a")"; fi
+        if [ -n "$c" ] && [ "$c" -lt "$ctx" ]; then
+          ctx="$c"
+          case "$ctxsrc" in *最小值*) ;; *) ctxsrc="${ctxsrc}，取菜单里各模型的最小值" ;; esac
+        fi
       done
     fi
   fi

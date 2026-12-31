@@ -361,6 +361,14 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
   `--menu a,b,c` 给的模型，对话里 /model 随时切。chatgpt / glm / zai 入口不给 `--menu`
   就每次启动从模型表取最新的 3 个，给 `--menu none` 只放默认模型。上下文窗口整个会话
   一个值，所以取这几个模型里最小的，切过去不会超窗（`--context` 写死的除外）。
+  每格说明里带窗口大小，模型表里有更大的最大窗口时一起写上，如「272k（最大 872k）」。
+- **上下文窗口 `--context max`**：ChatGPT 账号模型表里每个模型有两个窗口：默认的
+  （Astra 272k、Sol / Terra 500k）和最大的（2026-12 都是 872k）。入口默认用前者；
+  `--context max` 改用后者，实测 83 万 token 的请求照常返回。代价是每一步都要把整段对话
+  发一遍，上下文越长每步耗的额度越多（超过默认窗口后订阅额度是否按更高比例扣不清楚，
+  去 chatgpt.com/settings/usage 看），对话很长时模型也更容易漏掉中间的内容。
+  已有入口改成 max：编辑 `~/.config/outcrop/profiles.d/<入口名>.conf`，加一行 `ctx=max`，
+  再运行 `outcrop-profile regen`。local 入口也能用（服务没给最大窗口时等于默认窗口）。
   菜单里回车会保存成新会话的默认，但入口启动时设的默认模型优先；只想这次用，按 `s`。
 - **局域网**：`local` 入口第一个参数给 IP 就换机器：`cc-local --192.168.1.20`。
 - **"Do you want to use this API key?"**：只有 `opencode-go` 这类只认
