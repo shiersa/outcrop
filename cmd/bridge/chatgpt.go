@@ -58,6 +58,44 @@ Before your final reply, go back over the requirements you have seen in this ses
 // chatgptClientNotes：是否追加 clientNotes（--no-client-notes 关掉）
 var chatgptClientNotes = true
 
+// compactNotes 只加在 Claude Code 的压缩（/compact、自动压缩）请求末尾。
+// GPT 写摘要时会把对话里之前的摘要几乎原样抄进来，摘要一轮比一轮长：实测
+// 一台机器上从约 1 万涨到 2.2 万 token，压缩一次从 6 分钟拖到 11 分钟。
+// 2026-12 的实验（三段约 21 万 token 的对话连压三次）：不加时第三次摘要
+// 2.0–2.9 万 token、7–10 分钟；加这段 1.1–1.2 万、约 4 分钟。12 个埋点
+// （早期的限制、中期的报错和决定、最近的工作）都还在，压缩后问答全对，
+// 诱导它改禁区文件 0 次违规；删掉的主要是读过哪些文件的清单。
+// --no-compact-notes 关掉。
+const compactNotes = `# Keeping the summary from growing
+This summary replaces the conversation above, and later it will be summarized again together with the work that follows. If it copies earlier summaries over unchanged, it grows with every compaction, takes longer to write, and leaves less room for new work. Write it this way:
+- Keep verbatim every constraint, prohibition or standing requirement the user stated, including those carried over from earlier summaries.
+- Keep in full the work since the most recent earlier summary: the user's messages, the current task, files and code changed, errors and checks run, and the next step.
+- Material from earlier summaries: merge it into your sections instead of copying it over. Drop duplicates and details that no longer matter, and for user messages listed there, keep the ones that state requirements or decisions and shorten the rest to one line each.
+- Length: keep the whole summary within about 8,000 tokens (roughly 15,000 characters). If that is not enough room, cut older and less important detail first; never cut the user's constraints, the current task or the next step.`
+
+// compactMarker 是 Claude Code 压缩提示里的一句；认不出就当普通请求，什么都不加
+const compactMarker = "Your task is to create a detailed summary of the conversation so far"
+
+// chatgptCompactNotes：压缩请求是否追加 compactNotes（--no-compact-notes 关掉）
+var chatgptCompactNotes = true
+
+// isCompactRequest：最后一条是用户消息，且里面的文字带 compactMarker
+func isCompactRequest(ar *aReq) bool {
+	if len(ar.Messages) == 0 {
+		return false
+	}
+	m := ar.Messages[len(ar.Messages)-1]
+	if m.Role != "user" {
+		return false
+	}
+	for _, b := range blocksOf(m.Content) {
+		if b.Type == "text" && strings.Contains(b.Text, compactMarker) {
+			return true
+		}
+	}
+	return false
+}
+
 func dataURI(src *aImgSource) string {
 	return "data:" + src.MediaType + ";base64," + src.Data
 }
@@ -197,6 +235,11 @@ func convertToResponses(ar *aReq) map[string]interface{} {
 	if chatgptClientNotes && lastHuman >= 0 {
 		dev := map[string]interface{}{"role": "developer", "content": []map[string]interface{}{{"type": "input_text", "text": clientNotes}}}
 		input = append(input[:lastHuman], append([]interface{}{dev}, input[lastHuman:]...)...)
+		out["input"] = input
+	}
+
+	if chatgptCompactNotes && isCompactRequest(ar) {
+		input = append(input, map[string]interface{}{"role": "developer", "content": []map[string]interface{}{{"type": "input_text", "text": compactNotes}}})
 		out["input"] = input
 	}
 

@@ -172,3 +172,53 @@ func TestClientNotesBeforeLastHumanMessage(t *testing.T) {
 }
 
 func fmtJSON(v interface{}) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestCompactNotesOnlyOnCompactRequests(t *testing.T) {
+	kinds := func(raw string) ([]string, []string) {
+		var ar aReq
+		if err := json.Unmarshal([]byte(raw), &ar); err != nil {
+			t.Fatal(err)
+		}
+		var ks, devs []string
+		for _, it := range convertToResponses(&ar)["input"].([]interface{}) {
+			m := it.(map[string]interface{})
+			k, _ := m["role"].(string)
+			if k == "" {
+				k, _ = m["type"].(string)
+			}
+			if k == "developer" {
+				devs = append(devs, m["content"].([]map[string]interface{})[0]["text"].(string))
+			}
+			ks = append(ks, k)
+		}
+		return ks, devs
+	}
+	compact := `{"model":"m","messages":[
+	{"role":"user","content":"fix it"},
+	{"role":"assistant","content":"done"},
+	{"role":"user","content":"CRITICAL: Respond with TEXT ONLY.\n\nYour task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests."}]}`
+
+	// 压缩请求：客户端说明照旧插在压缩提示前，压缩说明追加在最后
+	ks, devs := kinds(compact)
+	if got := strings.Join(ks, " "); got != "user assistant developer user developer" {
+		t.Fatalf("顺序 %s", got)
+	}
+	if devs[0] != clientNotes || devs[1] != compactNotes {
+		t.Fatal("developer 内容不对")
+	}
+
+	// 普通请求（提示词出现在更早的消息里也不算）不加
+	normal := `{"model":"m","messages":[
+	{"role":"user","content":"Your task is to create a detailed summary of the conversation so far"},
+	{"role":"assistant","content":"ok"},
+	{"role":"user","content":"thanks"}]}`
+	if _, devs := kinds(normal); len(devs) != 1 || devs[0] != clientNotes {
+		t.Fatalf("普通请求不该加压缩说明：%d 条 developer", len(devs))
+	}
+
+	chatgptCompactNotes = false
+	defer func() { chatgptCompactNotes = true }()
+	if _, devs := kinds(compact); len(devs) != 1 || devs[0] != clientNotes {
+		t.Fatal("--no-compact-notes 时不该加压缩说明")
+	}
+}

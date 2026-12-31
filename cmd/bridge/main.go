@@ -38,11 +38,12 @@ import (
 var buildVersion = "dev"
 
 var (
-	upstream = flag.String("upstream", "", "上游：OpenAI 兼容端点的 base URL（例 https://opencode.ai/zen/go），或 chatgpt（用 ChatGPT 订阅）")
-	port     = flag.Int("port", 8399, "本地监听端口（chatgpt 模式默认 8398）")
-	effort   = flag.String("effort", "", "chatgpt 模式的默认推理强度 low/medium/high/xhigh/max，空 = 模型默认")
-	showVer  = flag.Bool("version", false, "打印版本")
-	noNotes  = flag.Bool("no-client-notes", false, "chatgpt 模式不插入 outcrop 的客户端说明（Claude Code 和 GPT 的习惯差异）")
+	upstream       = flag.String("upstream", "", "上游：OpenAI 兼容端点的 base URL（例 https://opencode.ai/zen/go），或 chatgpt（用 ChatGPT 订阅）")
+	port           = flag.Int("port", 8399, "本地监听端口（chatgpt 模式默认 8398）")
+	effort         = flag.String("effort", "", "chatgpt 模式的默认推理强度 low/medium/high/xhigh/max，空 = 模型默认")
+	showVer        = flag.Bool("version", false, "打印版本")
+	noNotes        = flag.Bool("no-client-notes", false, "chatgpt 模式不插入 outcrop 的客户端说明（Claude Code 和 GPT 的习惯差异）")
+	noCompactNotes = flag.Bool("no-compact-notes", false, "chatgpt 模式压缩对话时不加「别让摘要越滚越长」的说明")
 )
 
 const usage = `用法:
@@ -91,6 +92,7 @@ func main() {
 		}
 		chatgptEffort = *effort
 		chatgptClientNotes = !*noNotes
+		chatgptCompactNotes = !*noCompactNotes
 		planStateOn = true
 		if _, err := loadCreds(); err != nil {
 			log.Printf("⚠️  还没登录 ChatGPT，请求会失败 —— 先跑 claude-bridge login")
