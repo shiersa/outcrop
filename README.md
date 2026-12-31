@@ -365,13 +365,13 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
   每格说明里带窗口大小，模型表里有更大的最大窗口时一起写上，如「272k（最大 872k）」。
 - **上下文窗口**：ChatGPT 账号模型表里每个模型有两个窗口：默认的
   （Astra 272k、Sol / Terra 500k）和最大的（2026-12 都是 872k）。ChatGPT 入口默认用
-  **500k**（OpenAI 给 Sol / Terra 的默认值；Astra 按 272k 的话 24 万左右就压缩，太频繁），
-  更新后自动生效，不用改配置。`--context max` 用最大窗口，实测 83 万 token 的请求照常返回；
-  想回到模型自己的默认窗口就写具体数字，如 `--context 272000`。代价是每一步都要把整段对话
+  **最大窗口**（Astra 按 272k 的话 24 万左右就压缩，太频繁；实测 83 万 token 的请求照常返回），
+  更新后自动生效，不用改配置。想小一点就写具体数字，如 `--context 500000`、
+  `--context 272000`。代价是每一步都要把整段对话
   发一遍，上下文越长每步耗的额度越多（超过默认窗口后订阅额度是否按更高比例扣不清楚，
   去 chatgpt.com/settings/usage 看），对话很长时模型也更容易漏掉中间的内容。
-  已有入口改窗口：`outcrop-profile set cc-gpt context max`（或写数字；写 `default` 回到
-  默认的 500k）。local 入口也能用 max（服务没给最大窗口时等于默认窗口）。
+  已有入口改窗口：`outcrop-profile set cc-gpt context 500000`（写 `default` 回到最大窗口）。
+  local 入口也能用 `--context max`（服务没给最大窗口时等于默认窗口）。
   菜单里回车会保存成新会话的默认，但入口启动时设的默认模型优先；只想这次用，按 `s`。
 - **局域网**：`local` 入口第一个参数给 IP 就换机器：`cc-local --192.168.1.20`。
 - **"Do you want to use this API key?"**：只有 `opencode-go` 这类只认

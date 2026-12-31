@@ -43,8 +43,8 @@
 #   --auth-file 路径    chatgpt 类型的凭据文件。个人和公司工作区要各用一份，默认
 #                       ~/.config/claude-statusline/chatgpt-auth.json
 #   --effort 档位       chatgpt 类型的推理强度（low / medium / high / xhigh）
-#   --context N|max     上下文窗口。chatgpt 默认 500k（不超过账号的最大窗口）；local 默认
-#                       从 /v1/models 取；max = 取模型表里的最大窗口（ChatGPT 目前 872k）
+#   --context N|max     上下文窗口。chatgpt 默认用账号的最大窗口（目前 872k）；local 默认
+#                       从 /v1/models 取，max = 取它给的最大窗口
 #   --skip-permissions  启动时带 --dangerously-skip-permissions
 #   --force             同名入口已存在时覆盖
 #

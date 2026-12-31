@@ -26,20 +26,6 @@ _outcrop_maxctx_of() {
   printf '%s' "$c"
 }
 
-# ChatGPT 入口的默认窗口：500k，但不超过账号的最大窗口、不小于模型自己的默认窗口。
-# 模型表里没有最大窗口（bridge 是旧版）就按模型默认窗口，不去猜上游收不收。
-# 2027-01 起：Astra 默认窗口只有 272k，24 万左右就压缩，太频繁；500k 是 OpenAI 给
-# Sol / Terra 的默认值，实测 Astra 收 83 万 token 的请求也正常
-_outcrop_gptctx_of() {
-  local c m t=500000
-  c="$(_outcrop_ctx_of "$1" "$2")"
-  m="$(tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | head -1 | grep -o '"max_context_length":[0-9]*' | head -1 | cut -d: -f2)"
-  if [ -z "$m" ] || [ -z "$c" ]; then printf '%s' "$c"; return; fi
-  [ "$m" -lt "$t" ] && t="$m"
-  [ "$c" -gt "$t" ] && t="$c"
-  printf '%s' "$t"
-}
-
 _outcrop_name_of() { # 模型表里的 display_name（opencode 叫 name），没有就用 id
   local n l
   l="$(tr '{' '\n' <<<"$1" | grep "\"id\":\"$2\"" | head -1)"
@@ -133,7 +119,7 @@ _outcrop_launch() {
   local name="" type="" label="" dir="" model="" small="" base="" keyenv="" auth="token"
   local provider="" upstream="" port="" authfile="" effort="" ctx="" skip="0"
   local k v a prev="" want key="" health models hp re envs ctxsrc="" kt=""
-  local menu="" rest p1="" p2="" p3="" np=0 c ctxmax=0 ctxgpt=0
+  local menu="" rest p1="" p2="" p3="" np=0 c ctxmax=0
 
   while [ $# -gt 0 ]; do
     [ "$1" = "--" ] && { shift; break; }
@@ -239,12 +225,10 @@ _outcrop_launch() {
       _outcrop_resolve_latest || return 1
       grep -q "\"id\":\"$want\"" <<<"$models" \
         || { echo "✗ 账号模型表里没有 $want —— 现有：$(_outcrop_ids_of "$models")"; return 1; }
-      if [ "$ctxmax" = 1 ]; then
-        ctx="$(_outcrop_maxctx_of "$models" "$want")"; ctxsrc="账号模型表的最大窗口"
-        grep -q '"max_context_length"' <<<"$models" \
-          || ctxsrc="账号模型表的默认窗口；bridge 是旧版，没给最大窗口，运行 outcrop-update 换新版"
-      elif [ -z "$ctx" ]; then
-        ctxgpt=1; ctx="$(_outcrop_gptctx_of "$models" "$want")"; ctxsrc="ChatGPT 入口默认 500k"
+      # ChatGPT 入口没写 --context 就用账号的最大窗口（2027-01 起）：模型默认窗口
+      # Astra 只有 272k，24 万左右就压缩，太频繁；实测 Astra 收 83 万 token 的请求正常
+      if [ "$ctxmax" = 1 ] || [ -z "$ctx" ]; then
+        ctxmax=1; ctx="$(_outcrop_maxctx_of "$models" "$want")"; ctxsrc="账号模型表的最大窗口"
         grep -q '"max_context_length"' <<<"$models" \
           || ctxsrc="账号模型表的默认窗口；bridge 是旧版，没给最大窗口，运行 outcrop-update 换新版"
       fi
@@ -314,9 +298,7 @@ _outcrop_launch() {
     if [ "$ctxsrc" != "" ] && [ -n "$ctx" ] && [ "$ctxsrc" != "入口配置" ]; then
       for a in "$p1" "$p2" "$p3"; do
         [ -n "$a" ] || continue
-        if [ "$ctxmax" = 1 ]; then c="$(_outcrop_maxctx_of "$models" "$a")"
-        elif [ "$ctxgpt" = 1 ]; then c="$(_outcrop_gptctx_of "$models" "$a")"
-        else c="$(_outcrop_ctx_of "$models" "$a")"; fi
+        if [ "$ctxmax" = 1 ]; then c="$(_outcrop_maxctx_of "$models" "$a")"; else c="$(_outcrop_ctx_of "$models" "$a")"; fi
         if [ -n "$c" ] && [ "$c" -lt "$ctx" ]; then
           ctx="$c"
           case "$ctxsrc" in *最小值*) ;; *) ctxsrc="${ctxsrc}，取菜单里各模型的最小值" ;; esac
