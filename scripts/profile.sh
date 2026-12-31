@@ -7,6 +7,7 @@
 #   outcrop-profile add <名字> --type <类型> [选项]
 #   outcrop-profile list
 #   outcrop-profile show <名字>
+#   outcrop-profile set <名字> <设置> <值>   改已有入口的一项设置，别的不动（见下面「改设置」）
 #   outcrop-profile remove <名字>
 #   outcrop-profile login <名字>        ChatGPT 类入口登录（每份凭据一次）
 #   outcrop-profile set-key <变量名>    把 API Key 存进 ~/.config/outcrop/secrets.sh（0600）
@@ -47,6 +48,15 @@
 #   --skip-permissions  启动时带 --dangerously-skip-permissions
 #   --force             同名入口已存在时覆盖
 #
+# 改设置（outcrop-profile set）：值写 default 恢复默认
+#   context N|max|default     上下文窗口，同 --context
+#   effort 档位|default       chatgpt 的推理强度，同 --effort
+#   menu ID,ID,ID|none|default  /model 菜单里另外放的模型，同 --menu
+#   model ID                  默认模型（可以写 latest）
+#   small-model ID|default    后台小任务用的模型
+#   label 文字|default        窗口标题和横幅
+#   skip-permissions on|off   启动时带不带 --dangerously-skip-permissions
+#
 # 例子:
 #   outcrop-profile add cc-own --type claude
 #   outcrop-profile add cc-gpt --type chatgpt --model latest
@@ -56,6 +66,7 @@
 #   outcrop-profile add cc-go --type opencode-go --model minimax-m3
 #   outcrop-profile add cc-goo --type opencode-go-openai --model glm-5.3
 #   outcrop-profile add cc-local --type local --base-url http://127.0.0.1:8080 --model qwen3
+#   outcrop-profile set cc-gpt context max
 #
 set -euo pipefail
 
@@ -185,7 +196,7 @@ cmd_regen() {
   mkdir -p "$OUT_DIR"
   local tmp="${PROFILES_SH}.tmp.$$" f
   {
-    echo "# 由 outcrop-profile 生成，勿手改 —— 改入口用 outcrop-profile add/remove，配置在 ${CONF_DIR/#$HOME/~}/"
+    echo "# 由 outcrop-profile 生成，勿手改 —— 改入口用 outcrop-profile add / set / remove，配置在 ${CONF_DIR/#$HOME/~}/"
     echo "[ -f \"\$HOME/.config/outcrop/secrets.sh\" ] && . \"\$HOME/.config/outcrop/secrets.sh\""
     echo "outcrop-profile() { bash \"\$HOME/.config/claude-tmux/tools/scripts/profile.sh\" \"\$@\"; }"
     echo "outcrop-update() { bash \"\$HOME/.config/claude-tmux/tools/scripts/update.sh\" \"\$@\"; }"
@@ -431,6 +442,84 @@ cmd_show() {
   gen_line "$conf"
 }
 
+# 改一个键：$1=文件 $2=键 $3=值（空 = 删掉这一行）。原有行原位替换，没有就追加
+conf_set() {
+  local line done=0 tmp="${1}.tmp.$$"
+  {
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [ "${line%%=*}" = "$2" ]; then
+        [ "$done" -eq 0 ] && [ -n "$3" ] && echo "$2=$3"
+        done=1
+      else
+        echo "$line"
+      fi
+    done < "$1"
+    [ "$done" -eq 0 ] && [ -n "$3" ] && echo "$2=$3"
+    true
+  } > "$tmp"
+  mv "$tmp" "$1"
+}
+
+cmd_set() {
+  local name="${1:-}" key="${2:-}" val="${3:-}" conf type ck m rest n old
+  [ -n "$name" ] && [ -n "$key" ] && [ -n "$val" ] \
+    || die "用法：outcrop-profile set <名字> <设置> <值>（设置：context / effort / menu / model / small-model / label / skip-permissions；值写 default 恢复默认）"
+  conf="$(need_conf "$name")"
+  type="$(conf_get "$conf" type)"
+  case "$key" in
+    context)
+      ck=ctx
+      if [ "$val" != "default" ]; then
+        [ "$val" = "max" ] || valid_num "$val" || die "context 要是数字、max 或 default：$val"
+        [ "$val" != "max" ] || [ "$type" = "chatgpt" ] || [ "$type" = "local" ] \
+          || die "context max 要读模型表，只对 chatgpt / local 类型有用；其他类型写具体数字"
+      fi ;;
+    effort)
+      ck=effort
+      [ "$type" = "chatgpt" ] || die "effort 只对 chatgpt 类型有用"
+      case "$val" in default|minimal|low|medium|high|xhigh) ;; *) die "effort 只能是 minimal / low / medium / high / xhigh / default" ;; esac ;;
+    menu)
+      ck=menu
+      [ "$type" != "claude" ] || die "claude 类型用官方的 /model 菜单，不用 menu"
+      if [ "$val" != "default" ] && [ "$val" != "none" ]; then
+        val="${val// /}"; rest="$val"; n=0
+        while [ -n "$rest" ]; do
+          m="${rest%%,*}"
+          if [ "$m" = "$rest" ]; then rest=""; else rest="${rest#*,}"; fi
+          [ -n "$m" ] || continue
+          valid_id "$m" || die "menu 里的模型 ID 有不支持的字符：$m"
+          n=$((n + 1))
+        done
+        [ "$n" -le 3 ] || die "menu 最多 3 个（/model 菜单就那么几格）"
+      fi ;;
+    model)
+      ck=model
+      if [ "$val" = "default" ]; then
+        [ "$type" = "claude" ] || die "${type} 类型的入口必须有默认模型，写一个模型 ID 或 latest"
+      else
+        valid_id "$val" || die "模型 ID 里有不支持的字符：$val"
+      fi ;;
+    small-model)
+      ck=small
+      [ "$val" = "default" ] || valid_id "$val" || die "模型 ID 里有不支持的字符：$val" ;;
+    label)
+      ck=label
+      [ "$val" != "default" ] || val="$name"
+      valid_label "$val" || die "标签里不能有引号、反斜杠、\$ 和反引号，最长 60 字" ;;
+    skip-permissions)
+      ck=skip
+      case "$val" in on) val=1 ;; off|default) val=default ;; *) die "skip-permissions 只能是 on 或 off" ;; esac ;;
+    *) die "不认识的设置：${key}（可以改：context / effort / menu / model / small-model / label / skip-permissions）" ;;
+  esac
+  old="$(conf_get "$conf" "$ck")"
+  [ "$val" = "default" ] && val=""
+  conf_set "$conf" "$ck" "$val"
+  cmd_regen
+  if [ "$ck" = "skip" ]; then old="${old:+on}"; old="${old:-off}"; val="${val:+on}"; val="${val:-off}"; fi
+  ok "${name}：${key} ${old:-默认} → ${val:-默认}"
+  echo "  新开的 ${name} 生效（当前窗口先 source $(rc_file)，或新开一个终端）；已经开着的会话不变"
+}
+
 cmd_remove() {
   local conf dir; conf="$(need_conf "${1:-}")"
   dir="$(conf_get "$conf" dir)"
@@ -627,6 +716,7 @@ case "${1:-help}" in
   add)     shift; cmd_add "$@" ;;
   list|ls) cmd_list ;;
   show)    shift; cmd_show "$@" ;;
+  set)     shift; cmd_set "$@" ;;
   remove|rm) shift; cmd_remove "$@" ;;
   login)   shift; cmd_login "$@" ;;
   set-key) shift; cmd_set_key "$@" ;;

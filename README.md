@@ -305,6 +305,7 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
     outcrop-profile add cc-local --type local --base-url http://127.0.0.1:8080 --model qwen3
 
     outcrop-profile list           看全部入口
+    outcrop-profile set cc-gpt context max   改一项设置，别的不动（context / effort / menu / model …，值写 default 恢复默认）
     outcrop-profile set-key OPENCODE_API_KEY   密钥存进 ~/.config/outcrop/secrets.sh（0600）
     outcrop-profile login cc-gpt   ChatGPT 登录（每份凭据一次）
     outcrop-profile remove cc-glm
@@ -367,8 +368,8 @@ claude-bridge，不碰 settings.json 和 .tmux.conf；之后补装状态栏，�
   `--context max` 改用后者，实测 83 万 token 的请求照常返回。代价是每一步都要把整段对话
   发一遍，上下文越长每步耗的额度越多（超过默认窗口后订阅额度是否按更高比例扣不清楚，
   去 chatgpt.com/settings/usage 看），对话很长时模型也更容易漏掉中间的内容。
-  已有入口改成 max：编辑 `~/.config/outcrop/profiles.d/<入口名>.conf`，加一行 `ctx=max`，
-  再运行 `outcrop-profile regen`。local 入口也能用（服务没给最大窗口时等于默认窗口）。
+  已有入口改成 max：`outcrop-profile set cc-gpt context max`（或写数字，如 `500000`；
+  写 `default` 恢复默认）。local 入口也能用（服务没给最大窗口时等于默认窗口）。
   菜单里回车会保存成新会话的默认，但入口启动时设的默认模型优先；只想这次用，按 `s`。
 - **局域网**：`local` 入口第一个参数给 IP 就换机器：`cc-local --192.168.1.20`。
 - **"Do you want to use this API key?"**：只有 `opencode-go` 这类只认
